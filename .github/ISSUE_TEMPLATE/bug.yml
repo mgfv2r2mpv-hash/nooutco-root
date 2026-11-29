@@ -1,0 +1,53 @@
+name: Bug
+description: Something is broken. QA-pass findings are filed in this shape by triage.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Mid-review? Capture it in one line on the open **QA pass** issue instead and keep going.
+        **Synthetic data only**: no real client names, data or photos.
+  - type: input
+    id: from
+    attributes:
+      label: From
+      description: QA pass issue and Q number, if any.
+      placeholder: "#123 Q4"
+  - type: input
+    id: version
+    attributes:
+      label: Version under test
+      placeholder: d-games.nooutco.me at ec4cb60
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      value: |
+        1. 
+        2. 
+        3. 
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Screenshots, recordings, console output.
+  - type: textarea
+    id: clinical
+    attributes:
+      label: Clinical note
+      description: If what the app teaches, prompts, scores or records is affected, say what it gets wrong. Clinical scope is decided by the maintainer.

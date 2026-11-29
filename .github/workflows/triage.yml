@@ -6,6 +6,9 @@ on:
 
 jobs:
   triage:
+    # A QA pass is a capture log, not a report: its items are triaged together
+    # when the pass closes (agentic-pipeline docs/QA-PASS.md), not one by one here.
+    if: ${{ !contains(github.event.issue.labels.*.name, 'qa-pass') }}
     runs-on: ubuntu-latest
     permissions:
       issues: write

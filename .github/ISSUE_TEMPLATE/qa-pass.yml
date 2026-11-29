@@ -1,0 +1,85 @@
+name: QA pass
+description: Walk one version end to end and capture findings in one line each. Triage comes later, in one batch.
+title: "QA pass: <app> <version>"
+labels: ["qa-pass"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Capture now, triage later.** Process: `agentic-pipeline/docs/QA-PASS.md`.
+
+        After opening, add one comment per finding (screenshot in the same comment), or paste a batch at the end:
+
+        ```
+        <type> [<where>:] <what happened> [-> <expected>] [!] [+]
+        ```
+        `b` bug · `f` feature idea · `p` polish · `c` clinical · `?` unsure ·
+        `!` blocks this version (gut call) · `+` cut short, look harder
+
+        No searching, diagnosing, ranking or fixing during the pass. **Synthetic data only**: no real client names, data or photos in notes or screenshots.
+
+        When finished, comment `done`.
+  - type: input
+    id: version
+    attributes:
+      label: Version under test
+      description: Commit, tag, or dev URL with its commit.
+      placeholder: d-games.nooutco.me at ec4cb60
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Surface
+      options:
+        - games
+        - tools
+        - apex
+        - drills
+        - horae-zone
+        - profile-api
+        - other (name it in the route list)
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and browser
+      description: One per pass. A second device is a second pass.
+      placeholder: iPhone 13, Safari
+    validations:
+      required: true
+  - type: textarea
+    id: routes
+    attributes:
+      label: Route list
+      description: The screens and flows this pass will walk. Tick each when walked; an unticked route is reported as not looked at.
+      value: |
+        - [ ] 
+        - [ ] 
+        - [ ] 
+    validations:
+      required: true
+  - type: input
+    id: timebox
+    attributes:
+      label: Time box
+      placeholder: 45 min
+  - type: textarea
+    id: shorthand
+    attributes:
+      label: Shorthand
+      description: Kept in the issue so it is in view while capturing. Leave as is.
+      value: |
+        `<type> [<where>:] <what happened> [-> <expected>] [!] [+]`
+        `b` bug · `f` feature idea · `p` polish · `c` clinical · `?` unsure
+        `!` blocks this version (gut call) · `+` cut short, look harder
+        One line per finding, then move on. No searching, diagnosing, ranking or fixing. Synthetic data only. Comment `done` when finished.
+  - type: textarea
+    id: capture
+    attributes:
+      label: Capture
+      description: Optional. Lines typed here are read as items too; comments work just as well.
+      placeholder: |
+        b glam/phone: pass button below the fold -> visible without scrolling !
+        f session summary: export to CSV

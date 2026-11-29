@@ -1,0 +1,29 @@
+name: Feature idea
+description: Something new, or a change to something that works. Lands in the backlog until promoted.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Mid-review? Capture it as an `f` line on the open **QA pass** issue instead and keep going.
+  - type: input
+    id: from
+    attributes:
+      label: From
+      placeholder: "#123 Q9"
+  - type: textarea
+    id: need
+    attributes:
+      label: What it would let someone do
+      description: The person (learner, BT, BCBA, caregiver) and what they could do that they cannot now.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+  - type: textarea
+    id: clinical
+    attributes:
+      label: Clinical note
+      description: Any effect on how a procedure is taught, prompted, faded, reinforced or measured.
