@@ -27,7 +27,13 @@ Cloudflare Pages project pointed at this repo with a per-app **Root directory**.
 - `deploy-worker.yml` - deploys the standalone games worker (needs repo secret
   `CLOUDFLARE_API_TOKEN`).
 - `games-test.yml` - Playwright E2E for `apps/games`.
-- `triage.yml` - issue triage.
+- `triage.yml` - issue triage. Skips `qa-pass` issues, which are triaged in one batch when
+  the pass closes.
+
+## Reviewing a version
+
+Open a **QA pass** issue, capture findings in one line each as comments, and comment `done`.
+Triage, filing and the version gate are in agentic-pipeline `docs/QA-PASS.md`.
 
 ## Local development
 
