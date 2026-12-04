@@ -7,12 +7,8 @@ import { createHmac } from 'node:crypto';
 // want to submit that as a ticket stub that can be grilled and made into
 // something proper for development later."
 //
-// His answer on where it goes: a GitHub issue on nooutco-root, because that is
-// where the work already lives.
-//
-// It needs GITHUB_ISSUE_TOKEN: a fine-grained token with Issues: write and
-// nothing else, set as a Pages secret. Until it exists the route says so rather
-// than pretending to have filed anything, which is what these tests pin.
+// Filing is switched off until the dev board in Notion exists. The route says so
+// rather than pretending to have filed anything, which is what these tests pin.
 
 const SECRET = 'playwright-local-test-secret';
 const b64url = (b) => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -46,18 +42,18 @@ test.describe('who may file a ticket', () => {
   });
 });
 
-test.describe('when no issue token is configured', () => {
+test.describe('while filing is switched off', () => {
   test('it says so plainly instead of pretending', async ({ request }) => {
     // An admin who believes they filed a ticket and did not is worse off than
-    // one told the wiring is missing.
+    // one told filing is off.
     const res = await request.post('/api/admin/ticket.js', {
       headers: auth(signed()),
       data: { note: 'the assistant panel covers the follow-up section on a laptop' },
     });
     expect(res.status()).toBe(503);
     const body = await res.json();
-    expect(body.error).toMatch(/nothing was filed/i);
-    expect(body.reason).toBe('no_issue_token');
+    expect(body.error).toBe('Ticket filing is switched off. Nothing was filed.');
+    expect(body.reason).toBe('ticket_route_off');
   });
 });
 
