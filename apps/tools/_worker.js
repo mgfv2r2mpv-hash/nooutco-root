@@ -4460,24 +4460,11 @@ async function handleProfileAdmin(request, env, url) {
 }
 
 /**
- * File a ticket stub as a GitHub issue.
+ * File a ticket stub. Switched off until the dev board in Notion exists.
  *
- * His ask: as an admin, feedback like "I hate that the page does this" should
- * become something he can grill into a proper dev item later, filed while he is
- * using the site rather than remembered afterwards. His answer on where: a
- * GitHub issue on nooutco-root, because that is where the work already lives.
- *
- * A STUB, and labelled as one. It is a sentence he typed at the moment he
- * noticed something, not a specification, and dressing it up as one would make
- * every issue in the tracker untrustworthy.
- *
- * NEEDS A CREDENTIAL. GITHUB_ISSUE_TOKEN must be a fine-grained token with
- * Issues: write on this repository and nothing else, set as a Pages secret.
- * Until it is, this route says so plainly rather than failing silently or
- * pretending to have filed something.
+ * The route stays so the offer in the panel gets a plain answer and keeps the
+ * typed text. It reads no GitHub token and sends the note nowhere.
  */
-const TICKET_REPO = "mgfv2r2mpv-hash/nooutco-root";
-
 async function handleTicket(request, env) {
   const secret = (env.ADMIN_SECRET ?? "").trim();
   const auth = request.headers.get("Authorization") || "";
@@ -4492,56 +4479,10 @@ async function handleTicket(request, env) {
   const note = String(body?.note || "").trim();
   if (note.length < 5) return jsonRes(400, { error: "Nothing to file." });
 
-  const token = (env.GITHUB_ISSUE_TOKEN ?? "").trim();
-  if (!token) {
-    // Named, not swallowed. An admin who thinks they filed a ticket and did
-    // not is worse off than one told the wiring is missing.
-    return jsonRes(503, {
-      error: "No GitHub token is configured, so nothing was filed.",
-      reason: "no_issue_token",
-    });
-  }
-
-  // Where they were, and what they pointed at. Both are the difference between
-  // a stub worth reading in a month and "the page is doing a thing".
-  const where = String(body?.where || "").trim().slice(0, 200);
-  const target = String(body?.target || "").trim().slice(0, 200);
-  const title = "Stub: " + note.replace(/\s+/g, " ").slice(0, 72) + (note.length > 72 ? "..." : "");
-
-  const lines = [
-    "Filed from inside the tool, in the moment. This is a STUB, not a spec.",
-    "",
-    "**What he said**",
-    "",
-    "> " + note.replace(/\n/g, "\n> "),
-    "",
-  ];
-  if (where) lines.push("**Where** " + where);
-  if (target) lines.push("**Pointed at** " + target);
-  lines.push("", "Grill this before building it.");
-
-  try {
-    const res = await fetch(`https://api.github.com/repos/${TICKET_REPO}/issues`, {
-      method: "POST",
-      signal: AbortSignal.timeout(6000),
-      headers: {
-        "Authorization": "Bearer " + token,
-        "Accept": "application/vnd.github+json",
-        "Content-Type": "application/json",
-        "User-Agent": "tools-nooutco-me",
-      },
-      body: JSON.stringify({ title, body: lines.join("\n"), labels: ["stub", "from-the-tool"] }),
-    });
-    if (!res.ok) {
-      return jsonRes(502, { error: "GitHub refused it.", reason: "status_" + res.status });
-    }
-    const issue = await res.json();
-    return jsonRes(200, { ok: true, number: issue.number, url: issue.html_url });
-  } catch (err) {
-    // Never log the note itself: it is the one field that could carry anything.
-    console.error("ticket filing failed", err && err.name);
-    return jsonRes(502, { error: "Could not reach GitHub.", reason: String((err && err.name) || "error") });
-  }
+  return jsonRes(503, {
+    error: "Ticket filing is switched off. Nothing was filed.",
+    reason: "ticket_route_off",
+  });
 }
 
 async function handleStyleCardMute(request, env) {
