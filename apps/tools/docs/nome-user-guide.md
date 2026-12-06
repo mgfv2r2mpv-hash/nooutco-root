@@ -143,7 +143,7 @@ The note card has a **Preview / Raw text** toggle (your choice is remembered per
 - **A question for the BCBA.** If you tell NoMe you are unsure about a clinical point, it may offer to add a question for your supervisor. The offer ("Is that a question for the BCBA?", **Add it to the note** or **Dismiss**) can appear on any tool, but **Add it to the note** only works on the BT tool. On the others it does nothing and the offer goes away.
 - **Hints.** Small rows under a card flag possible problems. A red ⚠ means possible grounds for claim rejection, a yellow 💡 means a possible missing detail, and a grey ✎ is about wording. Three are shown per card; the rest open under "N more notes". Many hints are just titled "Clarify" with a detail after it.
 - **Expert review of intake** (above the note). A second reading of your intake that suggests rewordings. The reading itself changes nothing, but if it lists "Questions from the expert" and you answer them, the answers do change the note. A single green ✓ with "Expert: nothing to change" means it ran and found nothing. If it fails you may see nothing, or "Expert review failed. The note is unchanged."
-- **The word "stub".** If the panel recognises feedback about the tool itself, it offers to file the text as an issue instead of applying it. This is for administrators.
+- **The word "stub".** If the panel recognises feedback about the tool itself, it offers to file the text as a ticket instead of applying it. This is for administrators. As of 3 Dec 2026 the offer still appears, but filing is switched off: the text is kept in the panel and is sent nowhere, so nothing is filed.
 
 ## Copying into the EHR
 
