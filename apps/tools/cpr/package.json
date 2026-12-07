@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "node scripts/check-imports.mjs && tsc -b && vite build",
+    "check:imports": "node scripts/check-imports.mjs",
     "lint": "eslint .",
     "preview": "vite preview"
   },
@@ -23,7 +24,6 @@
     "@types/node": "^24.12.0",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
-    "@types/uuid": "^10.0.0",
     "@vitejs/plugin-react": "^6.0.1",
     "dompurify": "^3.5.1",
     "eslint": "^10.8.0",

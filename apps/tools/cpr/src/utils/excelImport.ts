@@ -8,7 +8,6 @@
  * Cell mapping: Y → 'yes' | N → 'no' | C/anything else → 'could_not_score'
  */
 import ExcelJS from 'exceljs';
-import { v4 as uuidv4 } from 'uuid';
 import type { Assessment, Session, Interval, ConditionType, ThreeWay, ConsequenceRecord } from '../types';
 import { ALL_CONDITIONS, CONDITION_META } from '../types';
 import { parseStartEndSeconds } from './timeRange';
@@ -21,7 +20,7 @@ export async function importAssessmentFromExcel(file: File): Promise<Assessment>
   await wb.xlsx.load(buffer);
 
   const now = new Date().toISOString();
-  const id  = uuidv4();
+  const id  = crypto.randomUUID();
 
   // Parse header from first available data sheet
   let clientName = '';
@@ -202,7 +201,7 @@ function parseSingleConditionIntervals(ws: ExcelJS.Worksheet, condition: Conditi
     defaultCons[condition] = cons;
 
     intervals.push({
-      id:             uuidv4(),
+      id:             crypto.randomUUID(),
       intervalNumber: first,
       timeLabel:      String(row.getCell(2).value ?? '').trim(),
       behavior:       bx,
@@ -225,7 +224,7 @@ function parseSynthesizedIntervals(ws: ExcelJS.Worksheet): Interval[] {
     if (typeof first !== 'number') return;
 
     intervals.push({
-      id:             uuidv4(),
+      id:             crypto.randomUUID(),
       intervalNumber: first,
       timeLabel:      String(row.getCell(2).value ?? '').trim(),
       behavior:       cellToTw(row.getCell(3)),
@@ -258,7 +257,7 @@ function buildSession(
   elapsedSeconds?: number,
 ): Session {
   return {
-    id:                      uuidv4(),
+    id:                      crypto.randomUUID(),
     assessmentId,
     sessionType:             type,
     condition,
