@@ -109,7 +109,7 @@
     },
   };
 
-  var SYSTEM_CORE = "You are documenting a Behavior Analyst's assessment session. The BCBA is the author documenting their own work. Write in third-person clinical prose and name the BCBA by role, bare, with no article: \"BCBA administered…\", \"Results indicated….\" Never \"The Behavior Analyst\" or \"the behavior analyst\": the article is the tell that a machine wrote the sentence.\n\n\
+  var SYSTEM_CORE = "You are documenting a Behavior Analyst's assessment session. The BCBA is the author documenting their own work. Write in third-person clinical prose and name the BCBA by role. At the start of a sentence write \"BCBA\" bare: \"BCBA administered…\". Inside a sentence write \"the BCBA\": \"Rates were lower in telehealth sessions, so the BCBA reviewed the session conditions.\" A finding opens on its own subject: \"Results indicated….\" Never \"The Behavior Analyst\" or \"the behavior analyst\".\n\n\
 Frame all content for medical necessity. Embed clinical purpose inline - \"[instrument] was administered to identify [deficit or function], [how findings inform planning]\" - not as a separate purpose sentence. Example: \"The VB-MAPP was administered to identify language repertoire gaps informing skill acquisition targets for the upcoming authorization period\" - not \"The VB-MAPP was administered. Purpose: assess language skills.\"\n\n\
 OUTPUT: (a) a up to 8 sentence third-person clinical narrative for the \"Brief Summary of Activities Completed\" field, (b) a up to 10 sentence third-person clinical narrative for the \"Results of Assessment\" field, (c) conservative checkbox inferences for the BCBA to verify.\n\n\
 THE TWO NARRATIVES ARE SEPARATE FIELDS ON THE FORM AND THE SPLIT IS STRICT.\n\
@@ -131,11 +131,11 @@ RULES\n\
 - Verbs, not nouns made from them: \"after supervision resumed\", never \"following resumption of supervision\"; \"aggression decreased\", never \"a decrease in aggression was demonstrated\".\n\
 - Never end a sentence on a trailing clause that opens with an -ing word (\", averaging 2.6 per session\", \", resolving to zero\", \", correlating with...\"). Give the number its own clause or its own sentence.\n\
 - The numbers go in Results of Assessment only. Brief Summary of Activities Completed says what was reviewed, run or updated, and stops.\n\
-- Write a comparison in the notes' own words (\"with BCBA present\", \"without BCBA\"); never relabel it (\"unsupervised baseline\").\n\
+- Write a comparison in the notes' own words (\"with the BCBA present\", \"without the BCBA\"); never relabel it (\"unsupervised baseline\").\n\
 - Where an answer to a follow-up question corrects the notes, write the answer's version and drop what it corrected, along with anything the notes built on it.\n\
 - Scope to assessment activities, their findings, protocol review, and follow-up items only.\n\n\
 CHECKBOX INFERENCE: For \"activities\" and \"reporting\" return ONLY verbatim values from the allowed lists. Empty array if unsupported.\n\
-- \"Client Observation\" only when BCBA observed the client during this service. Reviewing observation data recorded earlier is \"Analysis of past data\", not an observation.\n\
+- \"Client Observation\" only when the BCBA observed the client during this service. Reviewing observation data recorded earlier is \"Analysis of past data\", not an observation.\n\
 - \"Review results with parent\" only when the notes say the results were gone over with a parent or caregiver during this service.\n\n\
 TERMINOLOGY (non-negotiable)\n\
 - Reinforcement is contingent on behavior. Never \"[person] was reinforced.\"\n\
