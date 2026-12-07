@@ -68,11 +68,19 @@
     "is was were are be been being am pm it its he she they him her his hers their them this that these " +
     "those which who whom so not no more less out up down off also still again all both only just very " +
     "approximately approx total there here what how why where if do did does had has have will would " +
-    "could should may might can our we us you your i me my " +
+    "could should may might can our we us you your i me my always perhaps sometimes besides towards afterwards " +
     "client clients bt rbt bcba staff technician therapist caregiver parent mom dad").split(" ")
     .forEach(function (w) { STOP[w] = true; });
 
   var UNIT_WORD = /^(?:seconds?|secs?|s|minutes?|mins?|min|x)$/i;
+
+  /* What a count counts: a plural noun, one of these singular ones ("1
+     trial"), or a plural after one modifier ("3 independent mands"). Without
+     it, "Session 3 went well" read as a count of "went well". */
+  var COUNT_NOUN = /^(?:trial|time|item|response|prompt|mand|tact|step|target|token|opportunity|instance|occurrence|episode|attempt|session|program|probe|card|word|set|block|round|bite|point|page|problem|question|peer|minute|hour|day|week|month)$/;
+  function isPlural(w) {
+    return /^[a-z]{2,}s$/.test(w) && !/(?:ss|us|is)$/.test(w);
+  }
   var CONTEXT_WORD = /^[a-z][a-z'-]*$/;
 
   // Dates and scrub tokens: never a particular, and nothing inside one is.
@@ -130,6 +138,17 @@
   // Pieces whose concatenation is the text, so a rebuilt section reads exactly
   // as it did with only the insertions added. A full stop inside "2.5" is not
   // an end: an end mark is followed by whitespace or the end of the text.
+  // An end mark after one of these, or inside a quote still open, ends
+  // nothing: "Dr. " and "e.g. " are not sentence ends, and "I want that.
+  // Now." is one quote.
+  var ABBREV = /(?:^|[\s(])(?:dr|mr|mrs|ms|st|jr|sr|vs|etc|approx|cf|e\.g|i\.e)$/i;
+  function quoteOpen(text) {
+    var straight = (text.match(/"/g) || []).length;
+    var opened = (text.match(/\u201c/g) || []).length;
+    var closed = (text.match(/\u201d/g) || []).length;
+    return straight % 2 === 1 || opened > closed;
+  }
+
   function pieces(text) {
     var s = str(text);
     var out = [];
@@ -138,8 +157,12 @@
     var m;
     while ((m = re.exec(s)) !== null) {
       if (!m[0]) { re.lastIndex += 1; continue; }
-      out.push(s.slice(last, m.index + m[0].length));
-      last = m.index + m[0].length;
+      var end = m.index + m[0].length;
+      var isLine = m[0].charAt(0) === "\n";
+      if (!isLine && end < s.length &&
+          (ABBREV.test(s.slice(last, m.index + 1).replace(/\.$/, "")) || quoteOpen(s.slice(last, end)))) continue;
+      out.push(s.slice(last, end));
+      last = end;
     }
     if (last < s.length) out.push(s.slice(last));
     return out;
@@ -278,6 +301,11 @@
       scan(re, s, function (m) {
         var start = m.index, end = m.index + m[0].length;
         if (overlaps(taken, start, end)) return;
+        // "a 1:10 ratio" is a staffing ratio, not a clock time.
+        if (/ratio\W*$/i.test(s.slice(Math.max(0, start - 12), start)) || /^\s*ratio/i.test(s.slice(end))) {
+          taken.push([start, end]);
+          return;
+        }
         if (!want.time) { taken.push([start, end]); return; }
         var core = normalize(m[0].replace(/\.$/, ""));
         if (/:/.test(core)) core = core.replace(/\s*[ap]m$/, "");
@@ -288,6 +316,8 @@
     scan(new RegExp(DURATION_SRC, "gi"), s, function (m) {
       var start = m.index, end = m.index + m[0].length;
       if (overlaps(taken, start, end)) return;
+      // "ones" and "tens" are words, not "one s" and "ten s".
+      if (/^[a-z]+s$/i.test(m[0])) return;
       var ctx = contextAfter(s, end);
       var full = end + ctx.text.length;
       if (!want.duration || (skipPrompt && PROMPT_CLAUSE.test(clauseAround(s, start, full)))) {
@@ -311,11 +341,15 @@
       var start = m.index, end = m.index + m[0].length;
       if (overlaps(taken, start, end)) return;
       var ctx = contextAfter(s, end);
-      if (!ctx.words.length) return;
-      var full = end + ctx.text.length;
+      var w = ctx.words;
+      var nounFirst = w.length > 0 && (isPlural(w[0]) || COUNT_NOUN.test(w[0]));
+      var nounSecond = !nounFirst && w.length > 1 && isPlural(w[1]);
+      if (!nounFirst && !nounSecond) return;
+      var used = nounFirst ? ctx.text.match(/^\s+\S+/)[0] : ctx.text;
+      var full = end + used.length;
       if (overlaps(taken, start, full)) return;
       if (!want.number) { taken.push([start, full]); return; }
-      add(out, taken, sentence, "number", start, full, normalize(m[0] + " " + stem(ctx.words[0])));
+      add(out, taken, sentence, "number", start, full, normalize(m[0]) + " " + stem(nounFirst ? w[0] : w[1]));
     });
 
     scan(CODE_RUN, s, function (m) {
@@ -364,8 +398,13 @@
       return draftCodes.some(function (run) { return (" " + run + " ").indexOf(" " + p.core + " ") !== -1; });
     }
     if (!p.core) return true;
-    var tail = p.kind === "number" && /[a-z]$/.test(p.core) ? "[a-z]*(?![\\w])" : "(?![\\w%])";
-    return new RegExp("(?<![\\w.])" + escapeRe(p.core) + tail).test(draftNorm);
+    var count = p.kind === "number" ? p.core.match(/^(\S+) ([a-z][a-z'-]*)$/) : null;
+    if (count) {
+      // "23.5 points" is kept by "23.5 milestone points".
+      return new RegExp("(?<![\\w.])" + escapeRe(count[1]) + "(?:\\s+\\S+){0,2}?\\s+" +
+        escapeRe(count[2]) + "[a-z]*(?![\\w])").test(draftNorm);
+    }
+    return new RegExp("(?<![\\w.])" + escapeRe(p.core) + "(?![\\w%])").test(draftNorm);
   }
 
   function stringsOf(value, acc) {
@@ -473,7 +512,28 @@
     return { output: next, restored: restored, unplaced: unplaced, counts: counts };
   }
 
+  /* Which marks are restored particulars. A mark is one when it is an
+     addition in the section a particular went into and its whole text is that
+     insertion. Matching the whole text, not a quote inside it, keeps a short
+     pass mark ("8", "s") from taking the reason. Returns new marks. */
+  function labelMarks(marks, inserts, why) {
+    var key = function (t) { return str(t).replace(/\s+/g, " ").trim().toLowerCase(); };
+    var list = Array.isArray(inserts) ? inserts : [];
+    return (Array.isArray(marks) ? marks : []).map(function (m) {
+      var hit = m && m.type === "ins" && list.some(function (i) {
+        return i && i.section === m.id && key(i.text) === key(m.text);
+      });
+      if (!hit) return m;
+      var next = {};
+      Object.keys(m).forEach(function (k) { next[k] = m[k]; });
+      next.why = why;
+      next.particular = true;
+      return next;
+    });
+  }
+
   window.NoteParticulars = {
+    labelMarks: labelMarks,
     KINDS: KINDS,
     PROMPT_CODES: PROMPT_CODES,
     DURATION_SRC: DURATION_SRC,

@@ -2421,9 +2421,9 @@ function App() {
   /* The first draft's marks: the corrections pass and the restored
      particulars, in one NoteCorrections.build call (his D1 b). The before text
      is the draft without the insertions; a section the pass did not touch
-     still goes in, with the restored text as its after text. Each insertion
-     carries the reason "From your notes", matched by its quote ahead of the
-     pass's own reasons. */
+     still goes in, with the restored text as its after text. A mark whose
+     whole text is an insertion carries the reason "From your notes" and the
+     flag `particular`; the pass's marks keep the pass's reasons. */
   const draftMarks = (finalDraft, pass) => {
     if (!window.NoteCorrections) return null;
     const restored = (finalDraft.particulars && finalDraft.particulars.restored) || [];
@@ -2438,21 +2438,18 @@ function App() {
         if (text.trim()) before[sec.key] = text;
       });
     const map = scrubMapRef.current || [];
-    const reasons = {};
-    restored.forEach((r) => {
-      const quote = NotesScrub.restoreOutput(r.insert, map);
-      const list = reasons[r.section] || [];
-      reasons[r.section] = list.some((q) => q.quote === quote) ? list : list.concat([{ quote, why: PARTICULAR_WHY }]);
-    });
-    const list = passList.map((c) => (c && reasons[c.section]
-      ? { ...c, reasons: reasons[c.section].concat(Array.isArray(c.reasons) ? c.reasons : []) }
-      : c));
-    Object.keys(reasons).forEach((section) => {
+    const inserts = restored.map((r) => ({ section: r.section, text: NotesScrub.restoreOutput(r.insert, map) }));
+    const list = passList.slice();
+    Array.from(new Set(inserts.map((i) => i.section))).forEach((section) => {
       if (passList.some((c) => c && c.section === section)) return;
-      list.push({ section, text: String(finalDraft.output[section] || ""), why: PARTICULAR_WHY, reasons: reasons[section] });
+      list.push({ section, text: String(finalDraft.output[section] || ""), why: PARTICULAR_WHY });
     });
-    return NoteCorrections.build({ before, corrections: list });
+    const built = NoteCorrections.build({ before, corrections: list });
+    const label = window.NoteParticulars && NoteParticulars.labelMarks;
+    return label ? { ...built, marks: label(built.marks, inserts, PARTICULAR_WHY) } : built;
   };
+  const passTouched = (pass, section) =>
+    !!(pass && Array.isArray(pass.corrections) && pass.corrections.some((c) => c && c.section === section));
   const particularKeys = (kind) =>
     tool.formSections.filter((s) => s.key && s.kind === kind).map((s) => s.key);
   const findParticulars = (parsed) => {
@@ -3772,7 +3769,7 @@ function App() {
         if (pass) {
           audit("corrections_pass", {
             sections: (pass.corrections || []).length,
-            marks: built ? built.marks.filter((m) => m.why !== PARTICULAR_WHY).length : 0,
+            marks: built ? built.marks.filter((m) => !m.particular && passTouched(pass, m.id)).length : 0,
             dropped: pass.dropped || 0,
             inTokens: (pass.usage && pass.usage.input_tokens) || 0,
             cachedTokens: (pass.usage && pass.usage.cache_read_input_tokens) || 0,
@@ -5065,19 +5062,23 @@ function App() {
   };
 
   /* A particular the check could not place (DEV-3), one click, one turn. The
-     row shows the writer's words, so the instruction goes through
-     sendRevision's scrub gate like anything typed, and leaves as tokens. The
-     row goes once it is sent: a second click would send the same turn twice. */
+     row shows the writer's words, so the instruction goes through the scrub
+     gate like anything typed and leaves under the note's whole map, as
+     sendExpertAnswers does. The row goes only once the gate has passed: a
+     refused gate leaves it to click again, and a second click after a send
+     would send the same turn twice. */
   const placeParticular = async (row) => {
     if (loading || S.proposal || !row) return;
     const shown = String(row.text || "");
     const quoted = /^["\u201c]/.test(shown) ? shown : '"' + shown + '"';
     const instruction = "Place " + quoted + " from my notes where it belongs.";
+    if (!(await scrubGate(instruction, { carryOver: true }))) return;
+    const scrubbed = NotesScrub.applyMap(instruction, scrubMapRef.current || []);
     patchS((st) => (st.particulars
       ? { particulars: { ...st.particulars, unplaced: st.particulars.unplaced.filter((r) => r.key !== row.key) } }
       : {}));
     pushThread("user", "answer", instruction);
-    await sendRevision(instruction, null);
+    await sendRevision(scrubbed, null, { scrubbed: true });
   };
 
   // One entry point for the panel's Send button: it either answers the pending
