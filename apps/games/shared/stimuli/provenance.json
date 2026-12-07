@@ -1376,27 +1376,12 @@
     "sha256": "77e02ab993d7eb3a400238e366ef51055a3003eb9e60817344ff18c598379fa2",
     "library": "/shared/stimuli/img/T_animals/bear.jpg"
   },
-  "/matching/_Resources/_imgSource/T_animals/bear.svg": {
-    "stimulus": "animals-bear",
-    "sha256": "77e02ab993d7eb3a400238e366ef51055a3003eb9e60817344ff18c598379fa2",
-    "library": "/shared/stimuli/img/T_animals/bear.jpg"
-  },
   "/matching/_Resources/_imgSource/T_animals/bird.jpg": {
     "stimulus": "animals-bird",
     "sha256": "70ad83f326cdaeef9936c3abeaf93c8750678d8091f3289ce226cc00191b27a3",
     "library": "/shared/stimuli/img/T_animals/bird.jpg"
   },
-  "/matching/_Resources/_imgSource/T_animals/bird.svg": {
-    "stimulus": "animals-bird",
-    "sha256": "70f1f321fcafd14e27c3ff62f3250277fca43e825da42c37dea6ea80e6c485e6",
-    "library": "/shared/stimuli/img/T_animals/bird--alt1.jpg"
-  },
   "/matching/_Resources/_imgSource/T_animals/butterfly.jpg": {
-    "stimulus": "animals-butterfly",
-    "sha256": "d4f640b46c62f4b8af39cd8e312d00f7ef9c18e275b78981cb01de618d5b9c26",
-    "library": "/shared/stimuli/img/T_animals/butterfly.jpg"
-  },
-  "/matching/_Resources/_imgSource/T_animals/butterfly.svg": {
     "stimulus": "animals-butterfly",
     "sha256": "d4f640b46c62f4b8af39cd8e312d00f7ef9c18e275b78981cb01de618d5b9c26",
     "library": "/shared/stimuli/img/T_animals/butterfly.jpg"
