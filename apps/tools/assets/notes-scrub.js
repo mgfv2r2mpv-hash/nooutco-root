@@ -30,10 +30,10 @@
  * caller of NotesGate.nonPii.saveTerm, so it was the only way to stop a false
  * positive recurring. Delete it naively and a programme name that reads like a
  * person is scrubbed forever with no way to say otherwise. That escape now lives in
- * the after-the-fact notice: every substituted word is offered back as "not a name",
- * which certifies it for next time. The clinician still decides, about the words
- * that were actually taken rather than the thirty that were not, and after reading a
- * draft rather than before writing one.
+ * the after-the-fact notice, which offered every substituted word back as "not a
+ * name". That button is gone too: it persisted the word on the device and queued
+ * it for every device, from any login, so one wrong tap sent a real name as
+ * written in every note after. notPii() stays, with no interface caller.
  *
  * Tokens stay in the output (de-identified AND retrievable - the clinician
  * substitutes real names in their own EHR). The name->token map is NEVER

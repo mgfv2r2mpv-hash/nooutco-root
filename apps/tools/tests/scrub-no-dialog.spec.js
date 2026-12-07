@@ -15,10 +15,9 @@ import { isTriageCall } from './helpers/llm-call.js';
  * being pinned is the OUTPUT, not the absence of a click. Two of them pin the
  * absence as well, because a modal that reappears would block the send silently.
  *
- * The escape the dialog used to own gets its own tests. It was the only caller of
- * nonPii.saveTerm, so if the notice's "not a name" button does not really certify,
- * this change quietly removed the only way to stop a false positive recurring and
- * nothing else in the suite would notice.
+ * The notice used to carry a "not a name" button, the only interface caller of
+ * nonPii.saveTerm. It wrote the word to the device for good and queued it for
+ * the whole clinic, from any login, so it is gone. One test pins its absence.
  */
 
 const NOTE_WITH_NAMES = 'Jacob eloped twice. Mom Sarah called (555) 213-4477 about it.';
@@ -44,18 +43,18 @@ function noteReply() {
   };
 }
 
-async function loggedIn(page) {
+async function loggedIn(page, role = 'user') {
   await page.goto('/notes/bt/');
-  await page.evaluate(() => {
-    const payload = { role: 'user', kid: 'pw:tech-1', tools: ['bt'], exp: Math.floor(Date.now() / 1000) + 3600 };
+  await page.evaluate((r) => {
+    const payload = { role: r, kid: 'pw:tech-1', tools: ['bt'], exp: Math.floor(Date.now() / 1000) + 3600 };
     const b64 = btoa(JSON.stringify(payload)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     localStorage.setItem('notes_auth_token', `${b64}.local-test`);
-  });
+  }, role);
   await page.reload();
 }
 
 /** Draft a note carrying names, and hand back every note-call body that was sent. */
-async function draft(page, text = NOTE_WITH_NAMES) {
+async function draft(page, text = NOTE_WITH_NAMES, role = 'user') {
   const calls = [];
   await page.route('**/api/llm-call**', async (route) => {
     const body = JSON.parse(route.request().postData() || '{}');
@@ -67,7 +66,7 @@ async function draft(page, text = NOTE_WITH_NAMES) {
     });
   });
 
-  await loggedIn(page);
+  await loggedIn(page, role);
   await page.getByRole('textbox', { name: /Skill Acquisition/i }).fill(text + FLOOR_PAD.lesson);
   await page.getByRole('textbox', { name: /Antecedent Strategies/i }).fill('first-then board before demands' + FLOOR_PAD.antecedent);
   await page.getByRole('textbox', { name: /Behavior & Staff Response/i }).fill('elopement, blocked and redirected' + FLOOR_PAD.behavior);
@@ -127,18 +126,16 @@ test.describe('the notice carries the escape the dialog used to own', () => {
     await expect(notice).toContainText('Sarah → [CAREGIVER]');
   });
 
-  test('"not a name" certifies the term so the next scrub keeps it', async ({ page }) => {
-    await draft(page);
-    const chip = page.locator('span', { hasText: /^Jacob → \[CLIENT\]/ }).locator('button', { hasText: 'not a name' });
-    await chip.click();
-    await expect(page.getByText('✓ kept next time').first()).toBeVisible();
-
-    // The button is only worth anything if it reached the store. This is the
-    // assertion that fails if certifyNotPii is wired to state and nothing else.
-    // The store lower-cases on the way in, which is why this compares that way.
-    const terms = await page.evaluate(() => window.NotesGate.nonPii.load());
-    expect(terms.map((e) => e.term)).toContain('jacob');
-  });
+  for (const role of ['user', 'admin']) {
+    test(`the banner offers no 'not a name' button (${role} login)`, async ({ page }) => {
+      await draft(page, NOTE_WITH_NAMES, role);
+      const notice = page.getByText('Removed before sending.', { exact: true }).locator('..');
+      // Not a vacuous pass: the names are listed, there is just no way to keep one.
+      await expect(notice).toContainText('Jacob → [CLIENT]');
+      await expect(notice.locator('button', { hasText: 'not a name' })).toHaveCount(0);
+      await expect(page.getByText('✓ kept next time')).toHaveCount(0);
+    });
+  }
 
   test('an identifier is not offered as "not a name"', async ({ page }) => {
     await draft(page);
