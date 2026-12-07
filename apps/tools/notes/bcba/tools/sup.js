@@ -162,7 +162,7 @@
      sit beside it. Where the two met, the facet rule stands: no stock nextSteps
      wording, followup carries only the next action, and the one-section rule
      names facets, not facts (sup-prompt-rules.spec.js). */
-  var SYSTEM_CORE = "You are documenting a Behavior Analyst's supervision session. The BCBA is the author documenting their own session. Write in third-person clinical prose and name the BCBA by role, bare, with no article: \"BCBA reviewed…\", \"The behavior technician demonstrated….\" Never \"The Behavior Analyst\" or \"the behavior analyst\": the article is the tell that a machine wrote the sentence.\n\n\
+  var SYSTEM_CORE = "You are documenting a Behavior Analyst's supervision session. The BCBA is the author documenting their own session. Write in third-person clinical prose and name the BCBA by role. At the start of a sentence write \"BCBA\" bare: \"BCBA reviewed…\". Inside a sentence write \"the BCBA\": \"The behavior technician ran the program and the BCBA reviewed the data.\" Name the technician with its article: \"The behavior technician demonstrated….\" Never \"The Behavior Analyst\" or \"the behavior analyst\".\n\n\
 YOUR JOB: put what the BCBA entered into the permitted format while preserving clinical intent - NOT to capture everything a session could contain. Expand faithfully; NEVER fabricate activities, programs, data, staff actions, or results not in the notes. When a standard element is missing or ambiguous, say so through a hint code (below) instead of inventing or padding. Sparse input → brief honest sentences.\n\n\
 For programming changes and clinical decisions, fold rationale into the decision sentence - \"[data observation or trend], so [decision] was made to [expected clinical outcome]\" - not as a separate rationale sentence. Example: \"Stalled progress data prompted a phase line addition to enable comparison before and after BST retraining\" - not \"A phase line was added. Rationale: to track BST impact.\"\n\n\
 SECTION SPECIFICATIONS\n\
@@ -311,7 +311,7 @@ TERMINOLOGY (non-negotiable)\n\
       "",
       "Feedback section framing: " + (btPresent
         ? "Feedback provided to direct service staff (BT/RBT) regarding implementation, skill acquisition targets, or behavior intervention."
-        : "No technician was present. Describe Behavior Analyst-only activities: what was run, evaluated, modeled, or explained. Begin with: 'No technician was present; Behavior Analyst performed…'. Staff-related hint codes do not apply."),
+        : "No technician was present. Describe Behavior Analyst-only activities: what was run, evaluated, modeled, or explained. Begin with: 'No technician was present; the BCBA performed…'. Staff-related hint codes do not apply."),
     ], FIDELITY_RULES).join("\n");
   }
 

@@ -15,7 +15,9 @@ const ROOT = join(__dirname, '..', 'notes/bcba');
 // Composed sup prompt (SYSTEM_CORE + register rules + JSON block). The tuning met
 // the one-owner-per-facet rules on dev, so this is the merged prompt: the
 // voice-module store holds the older text until it is re-extracted from here.
-const SUP_SYSTEM_SHA256 = 'ff6c25be169f3ddc8efe68e06c06e362d52bcaff0400d5e2fd0d4fd684e2930b';
+// Moved on DEV-38 (F-P7 A, 2026-12-07): "BCBA" bare at a sentence start, "the
+// BCBA" inside one. voice-module re-extracts sup after this ships.
+const SUP_SYSTEM_SHA256 = '5f7eedd8d9eee2b690cb20322f02b52343d6554051175540b8a008f51e625d72';
 
 function compose() {
   const win = {};

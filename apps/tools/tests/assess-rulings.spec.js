@@ -26,7 +26,7 @@ test.describe('the Assessment prompt carries each fix', () => {
     ['numbers go in Results only', /The numbers go in Results of Assessment only/],
     ['a comparison stays in the notes\' words', /never relabel it \("unsupervised baseline"\)/],
     ['an answer overrides what it corrects', /Where an answer to a follow-up question corrects the notes, write the answer's version and drop what it corrected/],
-    ['Client Observation needs an observation in this service', /"Client Observation" only when BCBA observed the client during this service/],
+    ['Client Observation needs an observation in this service', /"Client Observation" only when the BCBA observed the client during this service/],
     ['Review results with parent needs a parent in this service', /"Review results with parent" only when the notes say the results were gone over with a parent or caregiver/],
   ];
   for (const [name, re] of RULES) {
