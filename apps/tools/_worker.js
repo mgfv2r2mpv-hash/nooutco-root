@@ -286,7 +286,8 @@ async function routeRequest(request, env, ctx) {
     return handleVoiceReadSwitchRead(request, env);
   }
 
-  // Admin-only: file a ticket stub from inside the site.
+  // Admin-only: file a ticket stub from inside the site as an Idea Draft card
+  // in the Work database in Notion. See handleTicket.
   if (url.pathname === "/api/admin/ticket" && request.method === "POST") {
     return handleTicket(request, env);
   }
@@ -4490,11 +4491,93 @@ async function handleProfileAdmin(request, env, url) {
 }
 
 /**
- * File a ticket stub. Switched off until the dev board in Notion exists.
+ * File a ticket stub as an Idea Draft card in the Work database in Notion
+ * (DEV-60, grill answer F-P9 A).
  *
- * The route stays so the offer in the panel gets a plain answer and keeps the
- * typed text. It reads no GitHub token and sends the note nowhere.
+ * A STUB, and labelled as one: a line the admin typed at the moment they
+ * noticed something, waiting on the user to grill it. The browser has already
+ * put the note and the target through the scrub; this route sends only what it
+ * was given.
+ *
+ * NEEDS TWO SECRETS on the Pages project, and no Notion id lives in this public
+ * repo (F-P8 answer C):
+ *   NOTION_TICKET_TOKEN      an internal integration token, Insert content only,
+ *                            shared with the Work database and nothing else;
+ *   NOTION_WORK_DATA_SOURCE  the Work data source id.
+ * Until both are set, the route says so rather than pretending to file.
+ *
+ * NOTION_API_BASE exists for the tests' fake Notion and is honoured only for an
+ * http address on 127.0.0.1 or localhost. Anything else goes to Notion itself.
  */
+const NOTION_API = "https://api.notion.com";
+const NOTION_VERSION = "2025-09-03";
+const TICKET_NOTE_MAX = 2000;
+const TICKET_FIELD_MAX = 200;
+const TICKET_TITLE_MAX = 72;
+const TICKET_TIMEOUT_MS = 6000;
+const TICKET_TIME_ZONE = "America/New_York";
+
+function notionBase(env) {
+  const raw = String(env.NOTION_API_BASE || "").trim();
+  if (!raw) return NOTION_API;
+  try {
+    const u = new URL(raw);
+    const local = u.hostname === "127.0.0.1" || u.hostname === "localhost";
+    return u.protocol === "http:" && local ? u.origin : NOTION_API;
+  } catch {
+    return NOTION_API;
+  }
+}
+
+const notionText = (content) => [{ type: "text", text: { content } }];
+const notionPara = (content) => ({ object: "block", type: "paragraph", paragraph: { rich_text: notionText(content) } });
+
+/* The card's properties and body, built in one pure function so what a card
+   holds is read in one place. */
+function ticketPage({ note, where, target, dataSource, now }) {
+  const flat = note.replace(/\s+/g, " ");
+  const title = "Stub: " + flat.slice(0, TICKET_TITLE_MAX) + (flat.length > TICKET_TITLE_MAX ? "..." : "");
+  // en-CA gives YYYY-MM-DD; the board's dates are the user's local day.
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: TICKET_TIME_ZONE }).format(now);
+  const logDay = new Intl.DateTimeFormat("en-GB", { timeZone: TICKET_TIME_ZONE, day: "numeric", month: "short" }).format(now);
+
+  const children = [
+    { object: "block", type: "quote", quote: { rich_text: notionText(note) } },
+  ];
+  if (where) children.push(notionPara("Where: " + where));
+  if (target) children.push(notionPara("Pointed at: " + target));
+  children.push(notionPara("Filed from inside the tool. A stub, not a spec: grill it before building."));
+  children.push({ object: "block", type: "heading_2", heading_2: { rich_text: notionText("Log") } });
+  children.push({
+    object: "block", type: "bulleted_list_item",
+    bulleted_list_item: { rich_text: notionText(logDay + ": filed from inside the tool by the admin") },
+  });
+
+  return {
+    parent: { type: "data_source_id", data_source_id: dataSource },
+    properties: {
+      Name: { title: notionText(title) },
+      Type: { select: { name: "Idea" } },
+      Status: { status: { name: "Idea Draft" } },
+      "Waiting on": { select: { name: "User" } },
+      Component: { select: { name: "Note tools" } },
+      Environment: { select: { name: "Note tools" } },
+      "Found on": { date: { start: day } },
+      Source: { select: { name: "From the tool" } },
+    },
+    children,
+  };
+}
+
+// The card number, when the create reply carries it. Found by type, not by the
+// property's name, so a rename on the board does not lose it.
+function ticketCardNumber(page) {
+  const props = (page && page.properties) || {};
+  const id = Object.values(props).find((p) => p && p.type === "unique_id" && p.unique_id);
+  if (!id || id.unique_id.number == null) return null;
+  return (id.unique_id.prefix ? id.unique_id.prefix + "-" : "") + id.unique_id.number;
+}
+
 async function handleTicket(request, env) {
   const secret = (env.ADMIN_SECRET ?? "").trim();
   const auth = request.headers.get("Authorization") || "";
@@ -4508,11 +4591,44 @@ async function handleTicket(request, env) {
 
   const note = String(body?.note || "").trim();
   if (note.length < 5) return jsonRes(400, { error: "Nothing to file." });
+  if (note.length > TICKET_NOTE_MAX) {
+    return jsonRes(400, { error: "Over 2,000 characters, so nothing was filed.", reason: "too_long" });
+  }
 
-  return jsonRes(503, {
-    error: "Ticket filing is switched off. Nothing was filed.",
-    reason: "ticket_route_off",
-  });
+  const token = String(env.NOTION_TICKET_TOKEN ?? "").trim();
+  const dataSource = String(env.NOTION_WORK_DATA_SOURCE ?? "").trim();
+  if (!token || !dataSource) {
+    // Named, not swallowed. An admin who thinks they filed a ticket and did
+    // not is worse off than one told the wiring is missing.
+    return jsonRes(503, { error: "Filing is not configured, so nothing was filed.", reason: "no_notion_config" });
+  }
+
+  const where = String(body?.where || "").trim().slice(0, TICKET_FIELD_MAX);
+  const target = String(body?.target || "").trim().slice(0, TICKET_FIELD_MAX);
+  const page = ticketPage({ note, where, target, dataSource, now: new Date() });
+
+  try {
+    const res = await fetch(notionBase(env) + "/v1/pages", {
+      method: "POST",
+      signal: AbortSignal.timeout(TICKET_TIMEOUT_MS),
+      headers: {
+        "Authorization": "Bearer " + token,
+        "Notion-Version": NOTION_VERSION,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(page),
+    });
+    if (!res.ok) {
+      return jsonRes(502, { error: "Notion refused it.", reason: "status_" + res.status });
+    }
+    const created = await res.json().catch(() => ({}));
+    const card = ticketCardNumber(created);
+    return jsonRes(200, card ? { ok: true, card, url: created.url } : { ok: true, url: created.url });
+  } catch (err) {
+    // Never log the note itself: it is the one field that could carry anything.
+    console.error("ticket filing failed", err && err.name);
+    return jsonRes(502, { error: "Could not reach Notion.", reason: String((err && err.name) || "error") });
+  }
 }
 
 async function handleStyleCardMute(request, env) {

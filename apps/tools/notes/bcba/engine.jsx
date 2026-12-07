@@ -185,6 +185,18 @@ function reportError(toolId, err) {
 /* ── Section data helpers ─────────────────────────────────────────────── */
 
 // The output key a section reads/writes ("progress", "sessionChecks", …).
+/* "Pointed at" on a filed ticket: the annotation's kind and its heading or
+   label, as in "quote: NoMe" or "page: Send button". A page annotation's text
+   is the label of the control clicked; every other kind's text is words from
+   the note or the conversation, so only its heading goes (DEV-60, P1). */
+function ticketTarget(annotation) {
+  if (!annotation || !annotation.kind) return "";
+  const label = annotation.kind === "page"
+    ? (annotation.text || annotation.heading || "")
+    : (annotation.heading || "");
+  return label ? annotation.kind + ": " + label : annotation.kind;
+}
+
 const sectionId = (s) => s.key || s.group;
 
 // Sections whose value comes from the model. A "facts" section echoes the
@@ -5014,11 +5026,16 @@ function App() {
     const saysStub = /\bstubs?\b/i.test(text);
     const pointedAtPage = !!(S.annotation && S.annotation.kind === "page");
     if (pointScope === "page" && (saysStub || pointedAtPage)) {
-      const target = (S.annotation && (S.annotation.text || S.annotation.heading)) || "";
-      patchS({ annotation: null, ticketOffer: { note: text, target } });
+      /* WHAT IS FILED IS ONLY WHAT WAS TYPED BELOW (DEV-60, decision P1).
+         The card lands on the Work board, which holds no clinical data. So the
+         note is the bottom box alone: triage answers are about the note, they
+         stay on screen and are never filed. The target is what was pointed at
+         by kind and heading or label, never a thread turn's words, which can be
+         drafted note prose. */
+      patchS({ annotation: null, ticketOffer: { note: free, target: ticketTarget(S.annotation) } });
       pushThread("assistant", "status", pointedAtPage
-        ? "Reads as feedback about the tool, not the note. File as an issue?"
-        : "Message mentions stub: read as tool feedback, not a note change. File as an issue?");
+        ? "Reads as feedback about the tool, not the note. File as a card?"
+        : "Message mentions stub: read as tool feedback, not a note change. File as a card?");
       return;
     }
     if (S.questions && S.questions.length) {
@@ -5513,20 +5530,38 @@ function App() {
      remember afterwards. Offered only to an admin, and only when they pointed
      at page furniture rather than at the note, because that is the gesture that
      already means "this is about the page". */
+  /* Scrubbed at "File it", not at the offer: the scrub runs only once the
+     admin chooses to file, and only the scrubbed words leave. A cancelled scrub
+     files nothing and leaves the offer and the text where they are.
+
+     The typed note goes through the gate. The target does not: it is app text
+     (a kind and a heading or label), and the name pass reads headings such as
+     "Narrative of Lesson Progress" or "NoMe" as names, the same reason
+     sendRevision skips the gate for app text. The target still goes out under
+     the note's whole map, so any name the map knows is a token there too. */
   const fileTicket = async () => {
     const t = S.ticketOffer;
     if (!t || S.ticketFiling) return;
+    if (!String(t.note || "").trim()) {
+      patchS({ ticketOffer: null });
+      pushThread("assistant", "status", "Nothing typed below to file.");
+      return;
+    }
+    const review = await scrubGate(t.note, { carryOver: true });
+    if (!review) return;
+    const map = scrubMapRef.current || [];
+    const wire = (s) => NotesScrub.applyMap(String(s || ""), map);
     patchS({ ticketFiling: true });
     try {
       const res = await fetch(NotesGate.apiUrl("/api/admin/ticket"), {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + NotesGate.token() },
-        body: JSON.stringify({ note: t.note, where: location.pathname, target: t.target || "" }),
+        body: JSON.stringify({ note: wire(t.note), where: location.host + location.pathname, target: wire(t.target) }),
       });
       const data = await res.json().catch(() => ({}));
       patchS({ ticketOffer: null, ticketFiling: false });
       pushThread("assistant", "status", res.ok && data.ok
-        ? "Filed as issue #" + data.number + ", labeled stub."
+        ? (data.card ? "Filed: " + data.card + " (Idea Draft)." : "Filed (Idea Draft).")
         : "Ticket not filed: " + (data.error || "the request failed") + "\nThe text remains above.");
     } catch (e) {
       patchS({ ticketFiling: false });
