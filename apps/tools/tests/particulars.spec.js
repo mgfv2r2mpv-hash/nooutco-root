@@ -64,6 +64,27 @@ test.describe('what a particular is', () => {
     expect(await P(page, (N, i) => N.find(i, ['number', 'duration', 'quote', 'promptCode', 'time']), intake)).toEqual([]);
   });
 
+  /* Review, 7 Dec: a number reached for whatever word followed it, so
+     "Session 3 went well" read as a count of "went well" and "ones" as a
+     duration. A count now names what it counts. */
+  test('a word that only looks like a count, a duration or a clock time is not a particular', async ({ page }) => {
+    const intake = 'Session 3 went well today. Client is a 4 year old boy. He pointed to the ones he liked. ' +
+      'Tens of peers watched. Staffing was a 1:10 ratio in group. Client always 2 steps ahead.';
+    const found = await P(page, (N, i) => N.find(i, ['number', 'duration', 'quote', 'promptCode', 'time']).map((p) => [p.kind, p.text]), intake);
+    expect(found).toEqual([['number', '2 steps']]);
+  });
+
+  test('a count names its noun, a counted word or a plural after one modifier', async ({ page }) => {
+    const intake = 'Client manded 5 times, made 3 independent mands and finished 1 trial.';
+    const found = await P(page, (N, i) => N.find(i, ['number']).map((p) => [p.kind, p.text]), intake);
+    expect(found).toEqual([['number', '5 times'], ['number', '3 independent mands'], ['number', '1 trial']]);
+  });
+
+  test('a quote with a full stop inside is one quote', async ({ page }) => {
+    const found = await P(page, (N, i) => N.find(i, ['quote']).map((p) => p.text), 'Client said "I want that. Now." at snack.');
+    expect(found).toEqual(['"I want that. Now."']);
+  });
+
   test('a particular the draft kept is left alone', async ({ page }) => {
     const pairs = [
       ['Matching ran on 8 of 10 trials.', 'Matching ran on eight out of ten trials.'],
@@ -75,6 +96,7 @@ test.describe('what a particular is', () => {
       ['Client said "all done" at the end.', 'The client said “All done.” at the end.'],
       ['Client clapped x3 at circle.', 'The client clapped 3x at circle.'],
       ['Trial data: I I G FP +.', 'Trial data read I, I, G, FP, + across the block.'],
+      ['Level 1 overall 23.5 points.', 'The client scored at Level 1 overall with 23.5 milestone points.'],
     ];
     const out = await P(page, (N, list) => list.map(([intake, draft]) => {
       const r = N.restore({ progress: draft }, intake, { kinds: ['number', 'duration', 'quote', 'promptCode', 'time'], sections: ['progress'] });
@@ -146,6 +168,15 @@ test.describe('putting it back', () => {
     expect(r.counts).toEqual({ restored: 0, unplaced: 1, number: 1, duration: 0, quote: 0, promptCode: 0, time: 0 });
   });
 
+  test('a full stop after an abbreviation does not end the sentence', async ({ page }) => {
+    const r = await P(page, (N) => N.restore(
+      { progress: 'The BT ran the time delay procedure with Dr. Quill at the table.' },
+      'BT ran a 3 s time delay procedure with Dr. Quill at the table.',
+      { kinds: ['number', 'duration', 'quote', 'promptCode', 'time'], sections: ['progress'] },
+    ));
+    expect(r.output.progress).toBe('The BT ran the time delay procedure with Dr. Quill at the table (3 s time delay).');
+  });
+
   test('a lost clock time goes back', async ({ page }) => {
     const r = await P(page, (N) => N.restore(
       { behavior: 'The client eloped from the sensory table.' },
@@ -198,6 +229,28 @@ test.describe('which tools run it', () => {
       ['quote', 'duration', 'time'], { skipPromptDurations: true },
     ).map((p) => p.text));
     expect(found).toEqual(['4-minute tantrum']);
+  });
+});
+
+test.describe('which marks are the restored ones', () => {
+  test.beforeEach(async ({ page }) => { await ready(page); });
+
+  /* Review, 7 Dec: matched by a quote inside the mark, a pass mark as short
+     as "8" took the reason "From your notes". A mark is a restored particular
+     only when its whole text is the insertion. */
+  test('a mark takes "From your notes" only when its text is the insertion, and the marks given are not changed', async ({ page }) => {
+    const out = await P(page, (N) => {
+      const marks = [
+        { id: 'progress', type: 'ins', text: ' (3 s time delay)', why: 'pass' },
+        { id: 'progress', type: 'ins', text: '3', why: 'You wrote 3.' },
+        { id: 'feedback', type: 'ins', text: ' (3 s time delay)', why: 'other' },
+        { id: 'progress', type: 'del', text: '(3 s time delay)', why: 'gone' },
+      ];
+      const labelled = N.labelMarks(marks, [{ section: 'progress', text: '(3 s time delay)' }], 'From your notes');
+      return { labelled: labelled.map((m) => [m.why, !!m.particular]), untouched: marks.map((m) => m.why) };
+    });
+    expect(out.labelled).toEqual([['From your notes', true], ['You wrote 3.', false], ['other', false], ['gone', false]]);
+    expect(out.untouched).toEqual(['pass', 'You wrote 3.', 'other', 'gone']);
   });
 });
 
@@ -369,6 +422,25 @@ test.describe('on the page', () => {
     await expect(section.locator('[data-correction-type="ins"]')).toHaveText(/\(3 s time delay; 8 of 10 trials\)/);
   });
 
+  test('a short pass mark keeps its own reason, and the pass audit counts it', async ({ page }) => {
+    const seen = await draftSup(page, {
+      intake: INTAKE,
+      notes: [() => supNote()],
+      pass: (body) => [{ section: 'progress', text: String(body.draft.find((d) => d.id === 'progress').text).replace('were reviewed', 'were reviewed 8'), why: 'You wrote it 8 times.' }],
+    });
+    const section = page.locator('[data-corrections-section="progress"]');
+    await expect(section).toBeVisible({ timeout: 20000 });
+    const mark = section.locator('[data-correction-type="ins"]', { hasText: /^\s*8\s*$/ });
+    await expect(mark).toHaveCount(1);
+    const key = await mark.getAttribute('data-correction');
+    await mark.click();
+    await expect(page.locator(`[data-correction-pop="${key}"]`)).toContainText('You wrote it 8 times.');
+    await expect(page.locator(`[data-correction-pop="${key}"]`)).not.toContainText('From your notes');
+    await expect.poll(() => auditEvents(seen, 'corrections_pass').length, { timeout: 15000 }).toBe(1);
+    const ev = auditEvents(seen, 'corrections_pass')[0];
+    expect((ev.data || ev).marks).toBe(1);
+  });
+
   test('only the first draft runs the check: a revision turn that drops a number leaves it dropped', async ({ page }) => {
     const kept = supNote({ progress: 'Prompting procedures used a 3 s time delay on 8 of 10 trials.', programming: 'Sorting ran on 12 items at the sensory table.' });
     const seen = await draftSup(page, {
@@ -411,6 +483,19 @@ test.describe('on the page', () => {
     await expect.poll(() => seen.llm.length, { timeout: 20000 }).toBe(before + 1);
     expect(seen.llm[before]).toContain('Place \\"12 items\\" from my notes where it belongs.');
     await expect(block.locator('[data-panel-particular]')).toHaveCount(0);
+  });
+
+  test('a panel row stays when the scrub gate is refused, and nothing is sent', async ({ page }) => {
+    const seen = await draftSup(page, { intake: INTAKE, notes: [() => supNote()] });
+    await openAsk(page);
+    const block = page.getByTestId('panel-particulars');
+    await expect(block.locator('[data-panel-particular]')).toHaveCount(1);
+    await page.evaluate(() => { window.NotesScrub.acknowledge = async () => false; });
+    const before = seen.llm.length;
+    await block.locator('[data-panel-particular]').click();
+    await page.waitForTimeout(500);
+    await expect(block.locator('[data-panel-particular]')).toHaveCount(1);
+    expect(seen.llm.length).toBe(before);
   });
 
   test('the audit event carries counts only', async ({ page }) => {
