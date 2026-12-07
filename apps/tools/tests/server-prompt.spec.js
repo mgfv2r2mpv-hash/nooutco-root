@@ -50,42 +50,27 @@ test.describe('which tools compose server-side', () => {
     expect(isServerPromptTool('graphva'), 'graphva has not migrated; it must still send its own prompt').toBe(false);
   });
 
-  test('a migrated tool with its own triage prompt names the stored copy', () => {
-    // This test used to assert that NO migrated tool had a triageSystem, and it
-    // said in its own comment what to do when one needed an override: publish it
-    // and give it a kind. sap did, on 2026-08-20, so this is now the stronger
-    // form of the same guard.
-    //
-    // engine.jsx still has ONE triage branch. A migrated tool asks for a stored
-    // prompt by kind, and triageKind picks which. A tool that kept its override
-    // and lost the key would fall back to "triage": the call succeeds, the model
-    // answers, and a clinician is asked about behavior counts instead of prompt
-    // hierarchies. Nothing errors. That is what this catches.
+  test('sap asks for sap_design_triage and bt for bt_triage, by value, with no override in the file', () => {
+    // Rewritten for card DEV-111. The triage prompts left the public files, so
+    // the old pairing (an override in the file means a triageKind beside it)
+    // has nothing left to pair. What still matters is the key: engine.jsx has
+    // ONE triage branch, and a migrated tool with no triageKind asks for the
+    // generic "triage" prompt. For sap that means a clinician is asked about
+    // behavior counts instead of the plan's design, and nothing errors. So the
+    // two keys are pinned by value, and the overrides are pinned absent.
     const dir = path.join(process.cwd(), 'notes/bcba/tools');
-    for (const tool of serverPromptTools()) {
-      const src = readFileSync(path.join(dir, `${tool}.js`), 'utf8');
-      const override = /triageSystem\s*:/.test(src);
-      const kind = src.match(/triageKind:\s*"([a-z_]+)"/);
-      if (!override) {
-        expect(kind, `${tool}.js names a triageKind but has no triage prompt of its own`).toBe(null);
-        continue;
-      }
-      expect(kind, `${tool}.js defines triageSystem but no triageKind, so its override is silently ignored`).not.toBe(null);
-      // The kind has to be one the Worker will actually fetch. An unrecognised
-      // one is refused, and the engine's catch swallows a failed triage, so the
-      // technician would lose the gap questions with nothing shown.
-      expect(promptKinds(), `${tool}.js asks for a prompt kind the Worker does not know`).toContain(kind[1]);
+    const src = (tool) => readFileSync(path.join(dir, `${tool}.js`), 'utf8');
+    for (const [tool, kind, label] of [['sap', 'sap_design_triage', 'SAP'], ['bt', 'bt_triage', 'BT']]) {
+      expect(src(tool).includes(`triageKind: "${kind}"`), `${label} triage would fall back to the generic prompt`).toBe(true);
+      // A kind the Worker does not know is refused, and the engine's catch
+      // swallows a failed triage, so the gap questions would vanish silently.
+      expect(promptKinds(), `the Worker does not know ${kind}`).toContain(kind);
     }
-  });
-
-  test('the two tools that have one point at their own stored copy', () => {
-    // Stated positively as well as structurally. The loop above would still pass
-    // if a tool's override and its key were both deleted.
-    for (const [tool, kind] of [['sap', 'sap_design_triage'], ['bt', 'bt_triage']]) {
-      const src = readFileSync(path.join(process.cwd(), `notes/bcba/tools/${tool}.js`), 'utf8');
-      expect(/triageSystem\s*:/.test(src), `${tool}.js lost its triage override`).toBe(true);
-      expect(src).toContain(`triageKind: "${kind}"`);
-      expect(promptKinds()).toContain(kind);
+    for (const tool of ['sup', 'parent', 'assess']) {
+      expect(src(tool), `${tool}.js names a triageKind; it uses the generic triage prompt`).not.toMatch(/triageKind\s*:/);
+    }
+    for (const tool of serverPromptTools()) {
+      expect(src(tool), `${tool}.js holds a triage prompt again; it lives in the prompt store`).not.toMatch(/triageSystem/);
     }
   });
 

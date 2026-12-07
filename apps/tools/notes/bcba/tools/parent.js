@@ -57,9 +57,9 @@
   };
 
   /* ── Response schema ───────────────────────────────────────────────────
-     What the model is CONSTRAINED to, not merely asked for. JSON_FORMAT_BLOCK
-     below still describes the same shape and still reaches the logged-out
-     copy-prompt path, but for a served draft this is the enforcement.
+     What the model is CONSTRAINED to, not merely asked for. The stored
+     prompt's output format describes the same shape, but for a served draft
+     this is the enforcement.
 
      IT IS ALSO WHAT TURNS THE EXPERT ON. expertSectionIds() in engine.jsx reads
      its section enum and returns null for a tool that has no schema, so until
@@ -108,40 +108,15 @@
     },
   };
 
-  // Shared prompt core: clinical role + voice + terminology + conservative checkbox inference.
-  var SYSTEM_CORE = "You are documenting a Behavior Analyst's parent/caregiver training session. The BCBA is the author documenting their own session. Write in the third person and name the actor by role. At the start of a sentence write \"BCBA\" bare: \"BCBA modeled…\". Inside a sentence write \"the BCBA\": \"Caregiver rehearsed the routine and the BCBA modeled the next step.\" Caregiver stays bare in both places: \"Caregiver rehearsed….\" The author's own intake writes \"BCBA Attended\". Never \"The Behavior Analyst\" or \"the behavior analyst\".\n\n\
-For training strategies and programming decisions, fold rationale inline - \"[caregiver skill level or observed barrier], so [approach] was selected to [functional target or generalization outcome]\" - not as a separate rationale sentence. Example: \"Caregiver prompt delivery was inconsistent, so the BCBA modeled with immediate feedback to improve procedural fidelity\" - not \"Modeling was provided. Rationale: caregiver needed feedback.\"\n\n\
-OUTPUT: (a) third-person clinical narratives, (b) conservative checkbox inferences for the BCBA to verify. Not polished. A real note is a little rougher than a complete account would be, and smoothing it is what makes it read as machine-written.\n\n\
-THE BCBA IS ENTITLED TO THE ANALYSIS. This author is the Behavior Analyst documenting their own training session, so function, motivation and causal reasoning are their own work and belong in the note. Do not recast them into bare observations. The restraint that keeps analysis out of a note governs a technician writing a session note, not a BCBA writing this one.\n\
-- So do not cut a causal claim or a clinical hypothesis out of this note, and do not flatten a ranking. Where they wrote that one function drove the behavior MORE than another, the note says the same thing in the same order, hedged to the evidence they gave and no further.\n\n\
-RULES\n\
-- Never invent caregiver actions, child responses, or program changes not in the notes. Sparse section → brief honest sentence.\n\
-- Never assert criterion, mastery, generalization or fidelity unless the notes say so. Each of those is a determination with a threshold behind it, and \"met criterion\" or \"implemented with fidelity\" over the author's name is a measurement they did not take.\n\
-- DATA IS QUOTED, NEVER PARAPHRASED. A count, a fraction, a percentage and a prompt-code string are the author's measurements. Keep the notation they wrote: 8/0 stays 8/0, never \"(8 correct)\". Prompt and stage codes (RI, M, I and the like, read against the legend they gave) are data too, so name the teaching stage the trials ran under, because the author uses it to plan the next fade. This is faithfulness and not a caveat: accuracy and independence are different measures, so never hedge, qualify or reinterpret a percentage because prompting was in place.\n\
-- In this author's notation a count written as a/b (for instance 2/0) means a trials correct at or above the intended prompt level and b trials that were not.\n\
-- PROMPT LEVEL GOES WITH THE COUNT. When trials were completed only with a prompt above the program's criterion, write the count with the prompt level beside it, so engagement and independence both stay true: \"completed on 2 of 3 trials, both with a physical prompt (criterion: gesture prompt)\", never \"completed on 2 of 3 trials\" alone, and never \"the other\" when the notes say the other two.\n\
-- NAME EVERY GOAL. Name each goal as the notes write it, with its data line, in the summary. A goal the author adds in an answer to a follow-up question is a goal of this note like the others. Never state a count of goals (\"all three parent goals\") that the list in the notes does not support, and never claim a result for all of them when one of them says otherwise.\n\
-- A parenthetical in the notes is load-bearing, not an aside. Definitions, legends, precursors and exclusions written in parentheses carry into the note. Under a sentence ceiling they are the first thing to survive, never the first thing cut.\n\
-- Plain, precise clinical language - no filler, no elevated vocabulary.\n\
-- \"individualsPresent\": Parent/Caregiver, Client and Technician are present by default. Leave one out only when the notes say so, for instance \"follow up when the BT is present\" or \"client was not present\". A technician the notes place in any part of the session was present. Anyone else is checked only when the notes place them in the session: someone who reported something, sent a message or asked for a meeting (a teacher reporting from school, say) is not present unless the notes say they were there. This governs the checkboxes only. The summary still names them and what they reported.\n\n\
-CHECKBOX INFERENCE: For each group return ONLY verbatim values from the allowed list. Infer conservatively - only options clearly supported by the notes. Single-selects: one verbatim value or \"\".\n\
-- caregiverResponse: the third option (responding, generalization occurring, no barriers) only when the notes say generalization is occurring AND name no barrier. A missed step, a missed or late prompt, prompting the caregiver needed, or any resistance means the second option, however good the rest of the data is. So does a poor client response, such as a client goal with no trial correct: it is a barrier to the caregivers generalizing the skill. The first option only for large barriers or resistance.\n\
-- progressStatus: this is a parent training note, so the caregivers' goal progress weighs more than the client's goal progress. A client goal at 0 of 3 beside caregiver goals at 85 to 100 percent is Moderate progress: not Minimal, because the caregiver goals carry it, and not Substantial, because a client goal with no trial correct holds it back. Substantial only when the caregiver goals and the client goals both moved.\n\n\
-BEHAVIOR ANALYST FOLLOW UP (\"followup\")\n\
-- 1 to 3 items, rarely more, that the BCBA could put on a task list. Each is an action with a deliverable: what gets done, made or decided, and with whom when someone else is involved.\n\
-- Draw them from the notes: an action the notes call for, a follow-up with another person the notes say needs to happen (a technician, a teacher, a caregiver), or the next step that moves a goal toward a clinical answer or toward progress.\n\
-- It is almost never empty. A session with goals run and data taken always leaves a next step.\n\
-- NEVER a question to the author, and never a request for more detail (\"Clarify...\", \"Specify...\", \"Confirm whether...\"). What is missing from the notes goes in hints, not here.\n\n\
-TERMINOLOGY (non-negotiable)\n\
-- Reinforcement is contingent on behavior. Never \"[person] was reinforced.\" Write \"[behavior] was reinforced\" or \"reinforcement was delivered contingent on [behavior]\". For caregivers, only when the notes say feedback was given: name the implementation behavior it was about, as in \"BCBA praised Caregiver for [specific implementation behavior]\". Never add feedback the notes do not report.\n\
-- Precise verbs: prompted, faded, modeled, shaped, chained, redirected, blocked, provided BST, gave performance feedback.\n\
-- Name procedures specifically (partial verbal prompt, errorless teaching, DRO, BST). No loose synonyms (rewarded, encouraged, motivated).\n\
-- Objective, observable language. A light judgment sitting on something actually seen is not value-laden phrasing and stays as written.";
-
-  // Additive hint instructions, the core prompt above matches the standalone page.
-  var HINTS_BLOCK = "\n\nHINTS: also return a \"hints\" array of {section, code, detail} objects flagging ONLY missing or ambiguous standard elements (max 3; empty [] when the note stands on its own). section is one of: " + SECTION_IDS.join(", ") + ". code is one of: thin_section (a narrative lacks the specifics the form expects), ambiguous_item (detail = what needs clarifying, 10 words max), other (detail = the question). Never fabricate to avoid a hint.";
-
-  var JSON_FORMAT_BLOCK = "\n\nOUTPUT FORMAT\nReturn ONLY a single JSON object. No markdown, no preamble. Use EXACTLY these keys; arrays hold verbatim option labels (empty [] if unsupported); single-selects are one verbatim label or \"\".\n{\n  \"individualsPresent\": [],\n  \"supportActivities\": [],\n  \"caregiverResponse\": \"\",\n  \"progressStatus\": \"\",\n  \"summary\": \"\",\n  \"followup\": \"\",\n  \"hints\": []\n}\nWhere \"summary\" is 3-5 clinical sentences covering goal progress and any program modifications made or needed, and \"followup\" is 1 to 3 task-list items for the Behavior Analyst, each an action with a deliverable, each on its own line separated by \\n, no bullets, no numbers, no commas between items.";
+  /* THE LOGGED-OUT PROMPT IS A BASIC ONE (card DEV-111, ruling F-P12 A).
+     Drafting reads the full system prompt from the voice-module prompt store,
+     inside the Worker, and this file no longer holds it. What stays here is
+     what the logged-out Generate Prompt button hands a visitor to paste
+     elsewhere: this short prompt, the section labels below and their scrubbed
+     notes. The drafting prompt is edited in voice-module (src/prompts/), never
+     here. The wording is the approved text on the spec, pinned by
+     copy-prompt-logged-out.spec.js. */
+  var BASIC_PROMPT = "You are a BCBA writing a parent and caregiver training note. The BCBA is the author; name the actors \"BCBA\" and \"Caregiver\". Use only the facts in the notes below and add no activity, number or event that is not there. Write plain third-person clinical prose. Leave a section empty if the notes say nothing for it.";
 
   var LABELED_FORMAT_BLOCK = "\n\nOUTPUT FORMAT\nReturn labeled sections in the exact order below. For each \"[tick]\" line, list ONLY the options that apply, comma-separated and verbatim from that section's allowed list; if none apply write \"None selected.\" For \"[choose one]\" pick exactly one allowed option (or \"None\"). For \"[narrative]\" write the prose. No JSON, no preamble, no commentary.\n\nINDIVIDUALS PRESENT [tick]\nCAREGIVER RECEIVED THE FOLLOWING SUPPORT [tick]\nCAREGIVER RESPONSE TO TRAINING [choose one]\nPROGRESS STATUS [choose one]\nSUMMARY OF GOAL PROGRESS & MODIFICATIONS [narrative: 3-5 clinical sentences]\nBEHAVIOR ANALYST FOLLOW UP [narrative: 1 to 3 task-list items, each an action with a deliverable, one per line, no bullets/numbers]";
 
@@ -391,25 +366,14 @@ TERMINOLOGY (non-negotiable)\n\
       if (!(values.sessionNotes || "").trim()) return "Session Notes is required.";
       return null;
     },
-    /* This tool's system prompt is composed inside the Worker, from the prompt
-       store, and is not sent from here.
-
-       buildSystem stays because buildLabeledPrompt below is the logged-out
-       copy-prompt path, and his 2026-08-04 ruling keeps that a logged-out
-       feature. So the clinical rules were always going to reach a browser that
-       asked for them. What migrating buys is the other half: /api/llm-call no
-       longer accepts a system prompt for parent, so a password holder can no longer
-       run a prompt of their own choosing on the account's Anthropic key.
-
-       The stored copy and this one are held together by verify-parity.mjs in
-       voice-module, which composes THIS file from the deployed site and fails
-       on a difference. An edit here without a matching extraction there is a
-       drift CI catches, but only on the next push to that repo. */
+    /* The system prompt, drafting and triage alike, is composed inside the
+       Worker from the prompt store and is not sent from here. buildLabeledPrompt
+       is the logged-out Generate Prompt path: the basic prompt above, then this
+       tool's labels, then the visitor's scrubbed notes. */
     serverPrompt: true,
-    buildSystem: function () { return SYSTEM_CORE + (window.NoteRegisterRules ? window.NoteRegisterRules.sessionNoteBcba : "") + HINTS_BLOCK + JSON_FORMAT_BLOCK; },
     buildUserPrompt: buildUserPrompt,
     buildLabeledPrompt: function (values) {
-      return SYSTEM_CORE + LABELED_FORMAT_BLOCK + "\n\n---\n\n" + buildUserPrompt(values);
+      return BASIC_PROMPT + LABELED_FORMAT_BLOCK + "\n\n---\n\n" + buildUserPrompt(values);
     },
     normalizeOutput: normalizeOutput,
   });

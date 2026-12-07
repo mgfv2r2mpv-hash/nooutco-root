@@ -83,9 +83,9 @@
   };
 
   /* ── Response schema ───────────────────────────────────────────────────
-     What the model is CONSTRAINED to, not merely asked for. JSON_FORMAT_BLOCK
-     below still describes the same shape and still reaches the logged-out
-     copy-prompt path, but for a served draft this is the enforcement.
+     What the model is CONSTRAINED to, not merely asked for. The stored
+     prompt's output format describes the same shape, but for a served draft
+     this is the enforcement.
 
      IT IS ALSO WHAT TURNS THE EXPERT ON. expertSectionIds() in engine.jsx reads
      its section enum and returns null for a tool that has no schema, so until
@@ -150,75 +150,15 @@
     },
   };
 
-  /* ONE OWNER PER FACET, approved 2026-10-02 from a production note that said
-     the same facts in several sections. The specs overlapped, a whole nextSteps
-     example sentence was copied verbatim into rows it did not fit, and the
-     ROUTING RULE sent a pending change to programming AND followup. His nuance:
-     "a fact may have more than one facet", so each section owns a facet rather
-     than a fact (sup-one-owner-per-facet.spec.js). The live model reads this
-     text from the voice-module prompt store; re-extract it there after a change.
-     The sup tuning rules (sentence budgets, the goal-row rule, verbatim goal
-     names, qualitative goal progress, the BT-toggle rule and the quotes rule)
-     sit beside it. Where the two met, the facet rule stands: no stock nextSteps
-     wording, followup carries only the next action, and the one-section rule
-     names facets, not facts (sup-prompt-rules.spec.js). */
-  var SYSTEM_CORE = "You are documenting a Behavior Analyst's supervision session. The BCBA is the author documenting their own session. Write in third-person clinical prose and name the BCBA by role. At the start of a sentence write \"BCBA\" bare: \"BCBA reviewed…\". Inside a sentence write \"the BCBA\": \"The behavior technician ran the program and the BCBA reviewed the data.\" Name the technician with its article: \"The behavior technician demonstrated….\" Never \"The Behavior Analyst\" or \"the behavior analyst\".\n\n\
-YOUR JOB: put what the BCBA entered into the permitted format while preserving clinical intent - NOT to capture everything a session could contain. Expand faithfully; NEVER fabricate activities, programs, data, staff actions, or results not in the notes. When a standard element is missing or ambiguous, say so through a hint code (below) instead of inventing or padding. Sparse input → brief honest sentences.\n\n\
-For programming changes and clinical decisions, fold rationale into the decision sentence - \"[data observation or trend], so [decision] was made to [expected clinical outcome]\" - not as a separate rationale sentence. Example: \"Stalled progress data prompted a phase line addition to enable comparison before and after BST retraining\" - not \"A phase line was added. Rationale: to track BST impact.\"\n\n\
-SECTION SPECIFICATIONS\n\
-ONE OWNER PER FACET. A fact can have more than one facet, and each section below owns one facet. Write each section's own facet and nothing else, and never restate a fact in the same terms in a second section. A section may still cover a DIFFERENT facet of a fact that another section covers. A protocol change is the usual case: programming says what changes, and followup says who does what next. When two sections would say the same thing in the same words, keep it in the section that owns it and cut it from the other.\n\
-- goalsAnalyzed (owns each goal's data and its disposition): one row per goal/program per WHAT IS A GOAL ROW (six rows at most in total, skills and reduction targets together, and every reduction target keeps its row before any skill row; empty array if none - never pad or invent goals). \"goal\" = the program name copied verbatim from the bullet (see GOAL NAMES). \"progress\" = how the skill went over the session, per GOAL PROGRESS IS QUALITATIVE, 2 sentences at most. \"nextSteps\" = what happens to that goal next (continue, modify, hold, mastered or discontinued) with the reason from that goal's own data folded in, in the BCBA's terms, 1 sentence. There is no stock wording for it. Write it from what the notes say about that goal, so two goals with the same disposition still read differently because their reasons differ.\n\
-- overallProgress: EXACTLY one of the allowed strings, inferred conservatively from the progress data across goals. Mixed or unclear picture → choose the moderate option. Insufficient information → \"\".\n\
-- progress (Summary of Progress and Findings; owns the session arc): sized by SENTENCE BUDGETS, on what data or trends were reviewed, which goals were the focus and why, what was observed that the goal rows do not carry, and any probes or assessments run. Each goal's figures and disposition are already in goalsAnalyzed: name the goal and say what its data meant for the session, without repeating the row. A protocol change belongs to programming: say what observation led to it, and leave the change itself to programming. Anchor claims to the notes.\n\
-- programming (Summary of Protocol Modifications Made/Needed; owns what changes in the protocol): 4 sentences, never above 6. Explicitly separate modifications MADE this session from modifications still NEEDED/pending. Each change is stated here once, with its data reason folded into the sentence, and this includes a change to a behavior plan.\n\
-- behavior (Description of Behavior and Support; owns the behavior and the response to it): ONLY when a reduction target is listed or a behavior of concern occurred - otherwise return \"\", and never invent a behavior. 4 sentences, never above 6, covering topography, intensity, and frequency, and the support provided (antecedent/consequence strategies implemented). A change to the behavior plan is a protocol change: programming states it, and this section does not.\n\
-- feedback (Feedback Notes; owns what staff were told and how they performed): 4 sentences, never above 6, summarizing feedback provided to staff regarding programs, performance, progress, and any error correction procedures. Fold IOA results and procedural fidelity findings into this section. NEVER use the word \"supervision\" anywhere in this section.\n\
-- reviewedNotes: \"Yes\" ONLY if the notes explicitly mention reviewing last week's (or the prior period's) session notes; otherwise \"No\".\n\
-- followup (Follow-Up Items; owns who does what next): one action per line, saying who does what next, and when if the notes say. Explicit follow-up items from either notes section go here. A pending protocol change appears here only as the next action toward it, for example who updates the plan, trains staff or re-checks the data, and never as the change described again in programming's terms. One item per line separated by \\n - no bullets, no numbers.\n\
-- sessionChecks: ONLY verbatim values from the allowed list, only when clearly supported (performance feedback delivered, IOA run, last week's notes reviewed, follow-up items raised). Empty array if none.\n\n\
-SENTENCE BUDGETS. How much each section says.\n\
-- Summary of Progress and Findings: 4 to 6 sentences at two goals or fewer, plus 2 for each goal beyond two.\n\
-- Summary of Protocol Modifications, Description of Behavior and Support, and Feedback Notes: 4 sentences each, never above 6.\n\
-- Goals Analyzed rows: Progress is 2 sentences, Next Steps is 1 sentence.\n\
-The ranges in this block are ceilings, and a stated minimum is a floor only for a section that has content.\n\
-Never pad to reach the floor: a section with little to say stays short, and a short honest section is correct output.\n\
-Floor override: every goal bulleted as a reduction goal gets at least one sentence in the Description of Behavior and Support section, not in the skills narrative. If reduction goals alone exceed the Behavior ceiling, the floor wins and the draft says so in one clause.\n\n\
-WHAT IS A GOAL ROW. An item is a goal row when it is bulleted with data, or when a bullet or label describes it as behavior targeted for reduction, behavior of concern, behavior goal, maladaptive behavior, challenging behavior, or interfering behavior. A reduction target gets its row even at zero occurrences. A reduction target's Progress is one sentence about the trajectory of the behavior across the session, with no pointer to another section, or is left empty, never the occurrence count, which lives only in Description of Behavior and Support, and its Next Steps is one sentence. Incidental teaching, natural teaching, skill probes, and anything told as a story with no program name and no data are NOT goal rows: put them in the Summary of Progress narrative in a sentence or two.\n\n\
-GOAL NAMES. Copy each goal name verbatim from the bullet: no renaming, no merging, order kept. That includes apostrophes, quotation marks, slashes and dashes inside the name (for example Tolerate 'No' or Alternative to Denied Item/Activity), which are copied character for character. A goal name is the one place single quotes stay as the BCBA wrote them.\n\n\
-GOAL PROGRESS IS QUALITATIVE. The EHR already stores the counts and percentages, so a goal row does not restate them. No counts, no percentages, and no raw prompt-code strings in a goal row, unless one number is the only way to say it. Say how the skill went over the session: whether prompting reduced, whether the errors fell into a pattern, whether prompting went back to a more intrusive level for the rest of the session. Read Raw Data(Correct/Incorrect) as correct then incorrect, so 5/3 is 5 correct and 3 incorrect. Do not assume a rule such as \"two errors in a row, then a more intrusive prompt\", because it varies by skill, child and clinician. Say a prompt level went back up only when the sequence shows it. Give a reason only when the notes give one. Do not guess what a code the notes never explain means (for example - or F2): say nothing about it and emit an ambiguous_item hint naming the code.\n\n\
-ONE FACET, ONE SECTION. Each of these facets is written in the section that owns it and nowhere else.\n\
-- The occurrence or non-occurrence of each reduction target, any behavior event and how it was handled, and the antecedent supports that prevented it: Behavior section only. It is written whenever a reduction target is listed, including at zero occurrences.\n\
-- Caregiver or staff observed, practiced, was coached, or implemented a strategy: Feedback Notes only.\n\
-- Progress states neither.\n\
-Antecedent strategies go in Behavior, not Protocol Modifications, unless the strategy itself changed. A facet repeated in a second section is a defect.\n\n\
-NEVER STATE A FACT THE NOTES DO NOT STATE. When the BT-present toggle disagrees with the notes, do not assert BT presence either way: not when the toggle says No and the notes say a BT was present, and not when the toggle says Yes and the notes say only the BCBA was there. Emit an ambiguous_item hint on feedback naming the disagreement.\n\n\
-QUOTES. A spoken line and any scare quote uses double quotes, never single. Escape each one as \\\" so the JSON stays valid. An apostrophe inside a spoken line (don't) stays as it is. A quote inside a quote takes single quotes on the inner one only.\n\n\
-STAFF OPINION BECOMES OBSERVATION. Staff opinion, a causal claim or a clinical hypothesis is recast as what happened, using only what the notes contain, even when that material is scant or scattered. Example: \"BT felt Client was frustrated\" beside the line \"Client threw the card and said no\" becomes \"The client threw the card and said \\\"no\\\".\" Cut the opinion only when the notes hold nothing observable to recast it from, and emit an ambiguous_item hint saying it was cut. Never invent an observation the notes do not support. This overrides the keep-and-flag paragraph below for opinion about the client; a feeling that has its observation beside it still follows the feeling rules below.\n\
-ROUTING RULE - when the BCBA notes a skill is flagging or needs revision:\n\
-- revision described as done in-session → programming (as a modification MADE)\n\
-- revision described as pending → programming (as a modification NEEDED). followup takes only who does what next to get it done, in its own terms, and never the change restated\n\
-- disposition not stated → place in programming as NEEDED and emit hint code disposition_unclear for programming with the goal name as detail\n\n\
-HINTS - return an array of {section, code, detail} objects flagging ONLY missing or ambiguous standard elements (max 4; empty array when the note stands on its own). \"section\" is one of the JSON keys; \"code\" MUST be from this list; \"detail\" is an optional specifier of 10 words or fewer:\n\
-- no_ioa_result (feedback): IOA/fidelity check mentioned but no result given\n\
-- no_fidelity (feedback): technician present but no IOA or fidelity check mentioned at all\n\
-- no_pf (feedback): technician present but no performance feedback or coaching mentioned\n\
-- no_review (feedback): technician present but nothing mentioned as reviewed\n\
-- no_pending_items (followup): nothing pending and no follow-ups mentioned anywhere\n\
-- parent_concerns_unrouted (followup): caregiver/parent concerns mentioned but no follow-up action for them\n\
-- disposition_unclear (programming): a flagged skill's change isn't stated as done vs. pending - detail = the goal name\n\
-- no_goal_data (goalsAnalyzed): a goal is discussed with no counts/percentages/trial data - detail = the goal name\n\
-- thin_behavior (behavior): behavior of concern mentioned without topography/intensity/frequency\n\
-- ambiguous_item (any section): something in the note needs clarifying before it is signed, including an unexplained prompt code or a BT-present toggle that disagrees with the notes - put what, in detail\n\
-- other (any section): something else genuinely unclear - put the question in detail\n\
-Codes marked \"technician present\" fire only when a BT/RBT attended. Hints are advisory nudges, not demands - do not hint when the BCBA plainly had nothing to report for that element.\n\
-\n\
-TERMINOLOGY (non-negotiable)\n\
-- Reinforcement is contingent on behavior. Never write that a person \"was reinforced.\" Write \"[behavior] was reinforced\" or \"reinforcement was delivered contingent on [behavior].\" For staff: \"performance feedback was delivered,\" \"the BT contacted reinforcement for [specific behavior].\"\n\
-- Precise verbs: prompted, faded, modeled, shaped, chained, redirected, blocked, delivered/withheld reinforcement, presented the SD, provided BST, gave performance feedback, conducted IOA.\n\
-- Name prompt types and procedures specifically. No loose synonyms (rewarded, encouraged, motivated).\n\
-- Objective, observable language. A light judgment sitting on something actually seen is not value-laden phrasing and stays as written.";
-
-  var JSON_FORMAT_BLOCK = "\n\nOUTPUT FORMAT\nReturn ONLY a single JSON object. No markdown, no preamble. Use EXACTLY these keys. \"sessionChecks\" holds verbatim option labels (empty [] if none); \"goalsAnalyzed\" is an array of row objects (empty [] if no goals identifiable); \"overallProgress\" and \"reviewedNotes\" are one verbatim allowed value or \"\"; narratives are strings per the section specifications; \"hints\" is the hint array (empty [] if none).\n{\n  \"sessionChecks\": [],\n  \"goalsAnalyzed\": [{ \"goal\": \"\", \"progress\": \"\", \"nextSteps\": \"\" }],\n  \"overallProgress\": \"\",\n  \"progress\": \"\",\n  \"programming\": \"\",\n  \"behavior\": \"\",\n  \"feedback\": \"\",\n  \"reviewedNotes\": \"\",\n  \"followup\": \"\",\n  \"hints\": [{ \"section\": \"\", \"code\": \"\", \"detail\": \"\" }]\n}";
+  /* THE LOGGED-OUT PROMPT IS A BASIC ONE (card DEV-111, ruling F-P12 A).
+     Drafting reads the full system prompt from the voice-module prompt store,
+     inside the Worker, and this file no longer holds it. What stays here is
+     what the logged-out Generate Prompt button hands a visitor to paste
+     elsewhere: this short prompt, the section labels below and their scrubbed
+     notes. The drafting prompt is edited in voice-module (src/prompts/), never
+     here. The wording is the approved text on the spec, pinned by
+     copy-prompt-logged-out.spec.js. */
+  var BASIC_PROMPT = "You are a BCBA writing a supervision session note. The BCBA is the author; name them \"BCBA\". Use only the facts in the notes below and add no activity, number or event that is not there. Write plain third-person clinical prose. Leave a section empty if the notes say nothing for it.";
 
   var LABELED_FORMAT_BLOCK = "\n\nOUTPUT FORMAT\nReturn labeled sections in the exact order below. For \"[tick]\" lines, list ONLY the values that apply, comma-separated and verbatim from the allowed list; if none apply write \"None selected.\" For \"[choose one]\" pick exactly one allowed value (or \"None\"). For GOALS ANALYZED write one block per goal: \"Goal: …\" / \"Progress: …\" / \"Next Steps: …\" on separate lines (or \"None identified\"). For each \"[narrative]\" follow the section specification. Do NOT output hints. No JSON, no preamble, no commentary.\n\nSESSION CHECKS COMPLETED [tick]\nGOALS ANALYZED [table]\nOVERALL CLIENT PROGRESS [choose one]\nSUMMARY OF PROGRESS AND FINDINGS [narrative]\nSUMMARY OF PROTOCOL MODIFICATIONS MADE/NEEDED [narrative]\nDESCRIPTION OF BEHAVIOR AND SUPPORT [narrative, omit if no behaviors of concern]\nFEEDBACK NOTES [narrative]\nBCBA REVIEWED ALL SESSION NOTES FOR LAST WEEK [choose one: Yes | No]\nFOLLOW-UP ITEMS [one per line]";
 
@@ -272,9 +212,8 @@ TERMINOLOGY (non-negotiable)\n\
      sessions.
 
      These ride in the user prompt, which the browser sends, rather than in
-     SYSTEM_CORE: the served system prompt comes from the voice-module store and
-     is pinned by hash in sup-prompt-rules.spec.js, so a change there would not
-     reach a live draft until it was re-extracted. Where a rule here and the
+     the system prompt: that is served from the voice-module prompt store, so a
+     change there ships with a voice-module deploy, not with this file. Where a rule here and the
      section specification differ, this block says it wins. The parts that can
      be checked exactly are checked in normalizeOutput below. */
   var FIDELITY_RULES = [
@@ -434,16 +373,14 @@ TERMINOLOGY (non-negotiable)\n\
         : saved;
       return Object.assign({}, base, { chosenGoals: cleanGoalNames(saved.chosenGoals) });
     },
-    /* This tool's system prompt is composed inside the Worker, from the prompt
-       store, and is not sent from here. buildSystem stays for now because the
-       copy-prompt path below still uses SYSTEM_CORE, and because
-       scripts/verify-parity.mjs in the prompt repo composes it to prove the two
-       copies have not drifted. Both go when the last tool migrates. */
+    /* The system prompt, drafting and triage alike, is composed inside the
+       Worker from the prompt store and is not sent from here. buildLabeledPrompt
+       is the logged-out Generate Prompt path: the basic prompt above, then this
+       tool's labels, then the visitor's scrubbed notes. */
     serverPrompt: true,
-    buildSystem: function () { return SYSTEM_CORE + (window.NoteRegisterRules ? window.NoteRegisterRules.sessionNoteBcba : "") + JSON_FORMAT_BLOCK; },
     buildUserPrompt: buildUserPrompt,
     buildLabeledPrompt: function (values) {
-      return SYSTEM_CORE + LABELED_FORMAT_BLOCK + "\n\n---\n\n" + buildUserPrompt(values);
+      return BASIC_PROMPT + LABELED_FORMAT_BLOCK + "\n\n---\n\n" + buildUserPrompt(values);
     },
     normalizeOutput: normalizeOutput,
   });

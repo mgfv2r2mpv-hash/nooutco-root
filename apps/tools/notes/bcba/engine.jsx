@@ -2338,10 +2338,9 @@ function App() {
      reworded one, so falling back would have asked a clinician about behavior
      counts instead of prompt hierarchies without erroring anywhere.
 
-     triageKind and triageSystem are two halves of one fact and they are kept
-     together by server-prompt.spec.js, which fails a migrated tool that has the
-     override and not the key. That test is the only thing standing between this
-     ternary and a silently wrong prompt. */
+     The overrides themselves live in the prompt store now (card DEV-111), so
+     server-prompt.spec.js pins each tool's triageKind by value. That test is
+     the only thing standing between this ternary and a silently wrong prompt. */
   const triageSystemFor = () =>
     tool.serverPrompt
       ? { promptKind: tool.triageKind || "triage" }
@@ -3077,9 +3076,9 @@ function App() {
 
   const clampReadiness = (n) => Math.min(100, Math.max(0, Math.round(n)));
 
-  /* Both of these now live in triage-prompt.js, so the prompt store can extract
-     them from a deployed file. Read here rather than defined here, the same way
-     the register rules are. */
+  /* These read window.NoteTriagePrompt, which no page loads since every tool
+     moved its triage prompt into the prompt store (card DEV-111). They stay
+     empty, and only a tool without serverPrompt would read them. */
   const TRIAGE_SYSTEM = (window.NoteTriagePrompt || {}).system || "";
   /* Between the tool's own prompt and the readiness block, so a tool that
      overrides the first still gets the candidate-answer mechanism. What a tool
