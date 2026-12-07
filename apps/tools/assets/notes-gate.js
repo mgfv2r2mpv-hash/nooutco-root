@@ -959,6 +959,11 @@
    "Sibling Peer")
     .split(/\s+/).forEach(function (w) { if (w) STOPWORDS[w.toLowerCase()] = true; });
 
+  /* Stopwords merged from /api/scrub-config at load, kept apart from the
+     built-in ones above because a role cue beats them (detectNames) and does
+     not beat a built-in one. */
+  var LEARNED_STOPWORDS = {};
+
   /* PROGRAM, GOAL AND BEHAVIOUR WORDS, which are Title Case in a program title
    * and are not names. Approved 2026-10-02, from a production Supervision note
    * whose goal names reached the model as a row of [[Tn]] tokens: "Personal
@@ -1139,7 +1144,14 @@
   // Certified-non-PII store. localStorage is the fast cache; /api/nonpii is the
   // source of truth, synced on every authenticated page load and on every save.
   // Each entry: { term: string (lowercase), certifiedAt: ISO string }.
-  var NONPII_KEY = "noaba.nonpii.v1";
+  var NONPII_KEY = "noaba.nonpii.v2";
+
+  /* THE v1 DEVICE LIST IS REMOVED ON LOAD, AND NEVER READ FIRST. Any login's
+     "not a name" wrote a word to v1 for good, and from then on that word went
+     to the model as written in every note on the device. The list is dropped
+     whole rather than filtered, so nothing in it is ever read into the page.
+     Sync refills v2 from the server list. */
+  try { localStorage.removeItem("noaba.nonpii.v1"); } catch (e) {}
 
   function loadNonPii() {
     try { return JSON.parse(localStorage.getItem(NONPII_KEY)) || []; } catch (e) { return []; }
@@ -1701,12 +1713,49 @@
      reached the signed note as Client--1. A name in capitals is still caught
      by the first-names dictionary pass, which ignores case. */
   var TITLE_CASE = /^[A-Z][a-z]/;
+
+  /* THE ROLE CUES cueRole() reads in notes-scrub.js, word for word. A spec
+     holds the two lists equal (name-exemption-cue.spec.js). */
+  var ROLE_CUE_WORDS =
+    "mom|mother|dad|father|parent|grandma|grandpa|grandmother|grandfather|guardian|" +
+    "caregiver|aunt|uncle|foster|bt|rbt|tech|technician|aide|para|bcba|bcaba|analyst|" +
+    "supervisor|teacher|sped|slp|ot|pt|speech|occupational|physical|therapist|specialist|" +
+    "client|kiddo|learner|student|sibling|brother|sister|peer|classmate";
+  var CUE_BEFORE_RE = new RegExp("\\b(?:" + ROLE_CUE_WORDS + ")\\.?\\s+(?=([A-Za-z][A-Za-z’'\\-]*))", "gi");
+  var CUE_AFTER_RE = new RegExp("\\b([A-Za-z][A-Za-z’'\\-]*)(?=\\s*[,(-]\\s*(?:(?:his|her|their|the|a|an)\\s*)?(?:" + ROLE_CUE_WORDS + ")\\b)", "gi");
+
+  /* Every word a role cue is attached to, lowercased, in either case: "client
+     Kaelen", "client kaelen", "Kaelen, his brother". The same two shapes
+     cueRole() matches, with "i" on both halves, because a cue typed in
+     lowercase says "person" as plainly as one in Title Case. */
+  function cuedWords(text) {
+    var cued = {};
+    [CUE_BEFORE_RE, CUE_AFTER_RE].forEach(function (re) {
+      re.lastIndex = 0;
+      var m;
+      while ((m = re.exec(text)) !== null) {
+        cued[m[1].replace(/['‘’]s$/i, "").toLowerCase()] = true;
+      }
+    });
+    return cued;
+  }
+
   function detectNames(text) {
     if (!text) return [];
 
     // Load clinician-certified non-PII terms so they are never flagged again.
     var excluded = {};
     loadNonPii().forEach(function (e) { excluded[e.term] = true; });
+
+    /* A ROLE CUE BEATS AN EXEMPTION THAT WAS ADDED AT RUN TIME. A non-PII term
+       and a stopword merged from /api/scrub-config are both lists a person
+       fills, so a real name can be on either. "client Penny" is the text saying
+       this time it is a person, so the cue wins, in either case. The built-in
+       STOPWORDS are not overridden: they are role words, days and months, and
+       "client Mom" is two role words, not a name. */
+    var cued = cuedWords(text);
+    function isExcluded(wl) { return !!excluded[wl] && !cued[wl]; }
+    function isStop(wl) { return !!STOPWORDS[wl] && !(LEARNED_STOPWORDS[wl] && cued[wl]); }
 
     // Build sentence-start and mid-sentence capitalized sets from sentence structure.
     var sentenceStartWords = {};
@@ -1770,7 +1819,7 @@
         if (cr === PREPOSITION_CUE && PROGRAM_WORDS[cl]) continue;
         // "Client Goals", "Parent Goals": a header after a role word, not a name.
         if (HEADER_WORDS[cl]) continue;
-        if (!excluded[cl] && !STOPWORDS[cl]) contextNames[cl] = cname;
+        if (!isExcluded(cl) && !isStop(cl)) contextNames[cl] = cname;
       }
     });
 
@@ -1778,7 +1827,7 @@
     var out = [];
     function push(name) {
       var key = name.toLowerCase();
-      if (!seen[key] && !excluded[key]) { seen[key] = true; out.push(name); }
+      if (!seen[key] && !isExcluded(key)) { seen[key] = true; out.push(name); }
     }
 
     // Add context-signal names first (bypass sentence-start filter).
@@ -1791,7 +1840,7 @@
        pair that opens a sentence. */
     function nameLike(w) {
       var wl = String(w || "").replace(/[‘’]s$/i, "").toLowerCase();
-      return !!wl && !STOPWORDS[wl] && !excluded[wl] && !PROGRAM_WORDS[wl];
+      return !!wl && !isStop(wl) && !isExcluded(wl) && !PROGRAM_WORDS[wl];
     }
     /* The pair regex reads two words at a time, so in "Mom Matching Kowalski"
        the window is "Mom Matching" and "Kowalski" is the next one. A program
@@ -1815,7 +1864,7 @@
         nameLikeNeighbour(m.index, m.index + m[0].length);
       var meaningful = words.filter(function (w) {
         var wl = w.toLowerCase();
-        if (STOPWORDS[wl] || excluded[wl]) return false;
+        if (isStop(wl) || isExcluded(wl)) return false;
         if (PROGRAM_WORDS[wl] && !besideName) return false;
         // Downgrade: sentence-start word that never appears mid-sentence capitalized,
         // not in FIRST_NAMES, and not in a high-confidence context → skip.
@@ -1842,7 +1891,7 @@
     while ((pm = pfxRe.exec(text)) !== null) {
       var w = pm[1];
       var wl = w.toLowerCase();
-      if (seen[wl] || excluded[wl] || STOPWORDS[wl]) continue;
+      if (seen[wl] || isExcluded(wl) || isStop(wl)) continue;
       if (lowerDetected.some(function (n) { return n !== wl && n.startsWith(wl); })) {
         push(w);
       }
@@ -1856,7 +1905,7 @@
     while ((dm = dictRe.exec(text)) !== null) {
       var dw = dm[1];
       var dwl = dw.toLowerCase();
-      if (seen[dwl] || excluded[dwl] || STOPWORDS[dwl]) continue;
+      if (seen[dwl] || isExcluded(dwl) || isStop(dwl)) continue;
       if (FIRST_NAMES[dwl]) push(dw);
     }
 
@@ -1866,8 +1915,9 @@
        lowercase word of 4 or more letters that is not English (SCOWL size 50,
        assets/english-words.js), not one of the tool's own words, and not one
        he excused is flagged like any name. His ruling: it is masked until he
-       excuses it, through the "not a name" offer that already follows every
-       draft, so each ordinary word costs one tap, once.
+       excuses it. The "not a name" offer after a draft that did that is gone,
+       because it persisted on every device; an admin-approved non-PII term
+       still excuses a word.
 
        Off when the word list has not loaded, which is the behaviour before
        this existed. */
@@ -1883,8 +1933,8 @@
           : lw.replace(/(?:'s|n't|'re|'ve|'ll|'d|'m)$/, "");
         if (bare.length < 4 && bare !== lw) continue;
         if (bare.length < 4) continue;
-        if (seen[lw] || seen[bare] || excluded[lw] || excluded[bare]) continue;
-        if (english[lw] || english[bare] || STOPWORDS[bare] || PROGRAM_WORDS[bare] || HEADER_WORDS[bare] || LOWER_OK[bare]) continue;
+        if (seen[lw] || seen[bare] || isExcluded(lw) || isExcluded(bare)) continue;
+        if (english[lw] || english[bare] || isStop(bare) || PROGRAM_WORDS[bare] || HEADER_WORDS[bare] || LOWER_OK[bare]) continue;
         push(bare);
       }
     }
@@ -2527,8 +2577,19 @@
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (d) {
       if (!d) return;
-      (d.stopwords || []).forEach(function (w) { STOPWORDS[w.toLowerCase()] = true; });
-      (d.firstNames || []).forEach(function (w) { FIRST_NAMES[w.toLowerCase()] = true; });
+      (d.firstNames || []).forEach(function (w) {
+        if (typeof w === "string" && w) FIRST_NAMES[w.toLowerCase()] = true;
+      });
+      /* A stopword on FIRST_NAMES is never merged: an approval for "penny" the
+         coin would otherwise send every "Penny" to the model as written.
+         First names merge first, so one in this same reply counts too. */
+      (d.stopwords || []).forEach(function (w) {
+        if (typeof w !== "string" || !w) return;
+        var wl = w.toLowerCase();
+        if (FIRST_NAMES[wl] || STOPWORDS[wl]) return;
+        STOPWORDS[wl] = true;
+        LEARNED_STOPWORDS[wl] = true;
+      });
     })
     .catch(function () {});
 
@@ -2637,6 +2698,7 @@
       // The program-word list, read by the spec that holds it outside FIRST_NAMES.
       programWords: function () { return Object.keys(PROGRAM_WORDS); },
       lowerOkWords: function () { return Object.keys(LOWER_OK); },
+      roleCueWords: function () { return ROLE_CUE_WORDS; },
       hasEnglishWords: function () { return !!englishWords(); },
       applyScrub: applyScrub, restoreDeep: restoreDeep, dehydrateWords: dehydrateWords,
       inferRoles: inferRoles, buildRoleMap: buildRoleMap,

@@ -1627,7 +1627,6 @@ function freshSession(tool) {
     conversation: [],     // [{role, content}] - replayed each turn; prefix is server-cached
     promptText: "",
     scrubMap: Array.isArray(savedMap) ? savedMap : [], // [{name, token, identifier?}] - survives a reload
-    certified: [],        // names the clinician has since marked "not a name"
     wordsRevealed: false, // Generate was pressed while a box was short: show every outline
     error: "",
     lastCallAt: 0,
@@ -2149,10 +2148,9 @@ function App() {
   // promises, which is why this function did not have to change shape when they
   // stopped asking.
   //
-  // scrubMap rather than a rendered string, because the notice now needs the
-  // entries themselves: each substituted word is a button that certifies it as
-  // not-PII for next time, which is where the deleted dialog's "not PII" checkbox
-  // went. noticeText() is still exported for callers that only want the sentence.
+  // scrubMap rather than a rendered string, because the notice lists the
+  // entries themselves, one chip per substituted word. noticeText() is still
+  // exported for callers that only want the sentence.
   /* The map, in a ref as well as in state.
 
      finalize() needs it to put the round-trippable words back, and finalize()
@@ -2221,7 +2219,7 @@ function App() {
        one document however many turns built it: replacing the list on a revision
        took "Jacob → Client" off the screen while Client was still in the note
        they were about to copy. */
-    patchS({ scrubMap: carried, certified: [] });
+    patchS({ scrubMap: carried });
     return review;
   };
 
@@ -2258,14 +2256,6 @@ function App() {
     });
     if (!pass) return pass;
     return { ...pass, corrections: NotesScrub.restoreOutput(pass.corrections, scrubMapRef.current || []) };
-  };
-
-  // One-way, and the banner says so. Certifying stops the NEXT scrub taking the
-  // word; it does not reach back into the draft that was just generated from a
-  // prompt containing the token.
-  const certifyNotPii = (name) => {
-    if (!NotesScrub.notPii(name)) return;
-    patchS({ certified: [...(S.certified || []), name] });
   };
 
   // Scrub the typed inputs only, then build prompts from the scrubbed values -
@@ -6508,32 +6498,17 @@ function App() {
                       clinician what to substitute back in their EHR, and a word
                       that comes back on its own needs no substituting: listing it
                       would send them looking for a change that is not there. */}
-                  {S.scrubMap.filter((m) => !m.restore && !m.roleWord).map((m) => {
-                    const done = (S.certified || []).includes(m.name);
-                    return (
-                      <span key={m.name} style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#fff", border: "1px solid #e0cb9a", borderRadius: 999, padding: "3px 4px 3px 10px", fontSize: 12 }}>
-                        <span>
-                          <strong>{m.identifier ? m.kind || "identifier" : m.name}</strong> → {m.token}
-                        </span>
-                        {/* Identifiers get no escape. A phone number is never "not a
-                            name" in a way worth remembering, and offering the button
-                            would invite clicking it. */}
-                        {!m.identifier &&
-                          (done ? (
-                            <span style={{ color: "#4a6b3a", fontWeight: 700, padding: "2px 8px" }}>✓ kept next time</span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => certifyNotPii(m.name)}
-                              title={`Stop removing "${m.name}" in future notes. Does not change the draft below.`}
-                              style={{ border: "1px solid #c0d4a8", background: "#f4f7ee", color: "#4a5c38", borderRadius: 999, padding: "2px 9px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
-                            >
-                              not a name
-                            </button>
-                          ))}
+                  {/* No "not a name" button. It wrote the word to the device
+                      for good and queued it for every device, from any login,
+                      so a real name cleared once went out as written in every
+                      note after. */}
+                  {S.scrubMap.filter((m) => !m.restore && !m.roleWord).map((m) => (
+                    <span key={m.name} style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#fff", border: "1px solid #e0cb9a", borderRadius: 999, padding: "3px 10px", fontSize: 12 }}>
+                      <span>
+                        <strong>{m.identifier ? m.kind || "identifier" : m.name}</strong> → {m.token}
                       </span>
-                    );
-                  })}
+                    </span>
+                  ))}
                 </div>
               </div>
               <div style={{ padding: "10px 14px", background: "#fff8ec", color: "#3d2a00", fontSize: 13.5, fontWeight: 600, lineHeight: 1.55, whiteSpace: "pre-line" }}>
