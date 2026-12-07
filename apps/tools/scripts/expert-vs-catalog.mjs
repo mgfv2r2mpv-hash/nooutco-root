@@ -52,11 +52,11 @@ const DEFAULT_TOKEN_FILE = resolve(homedir(), '.config/nooutco/tools-token');
    returns null there and the pass is never fired, so listing it here would
    promise a comparison that cannot run. */
 const TOOL_FILES = {
-  bt: ['notes/bcba/register-rules.js', 'notes/bcba/note-tools-util.js', 'notes/bcba/tools/bt.js'],
-  sap: ['notes/bcba/register-rules.js', 'notes/bcba/note-tools-util.js', 'notes/bcba/tools/sap.js'],
-  sup: ['notes/bcba/register-rules.js', 'notes/bcba/note-tools-util.js', 'notes/bcba/tools/sup.js'],
-  parent: ['notes/bcba/register-rules.js', 'notes/bcba/note-tools-util.js', 'notes/bcba/tools/parent.js'],
-  assess: ['notes/bcba/register-rules.js', 'notes/bcba/note-tools-util.js', 'notes/bcba/tools/assess.js'],
+  bt: ['notes/bcba/note-tools-util.js', 'notes/bcba/tools/bt.js'],
+  sap: ['notes/bcba/note-tools-util.js', 'notes/bcba/tools/sap.js'],
+  sup: ['notes/bcba/note-tools-util.js', 'notes/bcba/tools/sup.js'],
+  parent: ['notes/bcba/note-tools-util.js', 'notes/bcba/tools/parent.js'],
+  assess: ['notes/bcba/note-tools-util.js', 'notes/bcba/tools/assess.js'],
 };
 
 class BenchError extends Error {}

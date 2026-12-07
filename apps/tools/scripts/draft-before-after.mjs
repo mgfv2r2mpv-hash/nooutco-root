@@ -50,7 +50,6 @@ const DEFAULT_TOKEN_FILE = resolve(homedir(), '.config/nooutco/tools-token');
    carrying a second copy, and fails open when it is missing - which here would
    silently report zero for every count this script exists to print. */
 const FILES = [
-  'notes/bcba/register-rules.js',
   'notes/bcba/note-tools-util.js',
   'notes/bcba/note-metrics.js',
   'notes/bcba/absence.js',

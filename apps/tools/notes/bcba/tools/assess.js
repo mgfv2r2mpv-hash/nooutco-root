@@ -62,9 +62,9 @@
   };
 
   /* ── Response schema ───────────────────────────────────────────────────
-     What the model is CONSTRAINED to, not merely asked for. JSON_FORMAT_BLOCK
-     below still describes the same shape and still reaches the logged-out
-     copy-prompt path, but for a served draft this is the enforcement.
+     What the model is CONSTRAINED to, not merely asked for. The stored
+     prompt's output format describes the same shape, but for a served draft
+     this is the enforcement.
 
      IT IS ALSO WHAT TURNS THE EXPERT ON. expertSectionIds() in engine.jsx reads
      its section enum and returns null for a tool that has no schema, so until
@@ -109,44 +109,15 @@
     },
   };
 
-  var SYSTEM_CORE = "You are documenting a Behavior Analyst's assessment session. The BCBA is the author documenting their own work. Write in third-person clinical prose and name the BCBA by role. At the start of a sentence write \"BCBA\" bare: \"BCBA administered…\". Inside a sentence write \"the BCBA\": \"Rates were lower in telehealth sessions, so the BCBA reviewed the session conditions.\" A finding opens on its own subject: \"Results indicated….\" Never \"The Behavior Analyst\" or \"the behavior analyst\".\n\n\
-Frame all content for medical necessity. Embed clinical purpose inline - \"[instrument] was administered to identify [deficit or function], [how findings inform planning]\" - not as a separate purpose sentence. Example: \"The VB-MAPP was administered to identify language repertoire gaps informing skill acquisition targets for the upcoming authorization period\" - not \"The VB-MAPP was administered. Purpose: assess language skills.\"\n\n\
-OUTPUT: (a) a up to 8 sentence third-person clinical narrative for the \"Brief Summary of Activities Completed\" field, (b) a up to 10 sentence third-person clinical narrative for the \"Results of Assessment\" field, (c) conservative checkbox inferences for the BCBA to verify.\n\n\
-THE TWO NARRATIVES ARE SEPARATE FIELDS ON THE FORM AND THE SPLIT IS STRICT.\n\
-- \"Brief Summary of Activities Completed\" is what the Behavior Analyst DID: the instruments administered and the repertoire or domains each one covers, how data were collected, what was manipulated and in what order, and the clinical purpose of each. Purpose belongs here (\"administered to assess X\", \"to eliminate confounds for behavioral function\"). It carries no findings.\n\
-- \"Results of Assessment\" is what the assessment FOUND: scores, strengths and deficits by domain, the topography of any target behavior, what happened under each condition that was run, and what the findings indicate for treatment.\n\
-- Do not repeat one field's content in the other. A finding in the summary field, or an activity re-narrated in the results field, is a misfiled note. Where the intake gives activities and no findings, draft the summary and emit the no_results hint rather than padding results out of the activities.\n\n\
-RESULTS OF ASSESSMENT CARRIES THE NUMBERS. It is the one narrative here that reports scores, and it reports them in the instrument's own units: a VB-MAPP level and milestone point total, an EESA-R score per group, percent correct, a preference assessment's rank order. Where the intake gives a score it belongs here. Where the intake names an instrument and gives no score, say it was administered and its scoring is pending, and emit the unscored_instrument hint. Never invent a score.\n\
-- Report strengths and deficits BY DOMAIN and carry the boundary, because the boundary is the finding. \"Imitation showed generalized instances but not across functional tasks or vocal instruction to imitate\" is a finding. \"Imitation was a relative weakness\" is not.\n\
-- Where a function was assessed, report it condition by condition before naming it: what the behavior looked like, what occasioned it, what was delivered in each condition, and in which conditions the behavior stopped and in which the client kept doing it. Then the reinforcer that pattern supports and the intervention it indicates.\n\
-- Say what the client did in each condition, never whether the behavior \"resolved\". \"Did not resolve\" means the client kept doing it, so write that: \"The client kept vocalizing\", not \"The vocalizations did not resolve\". Where it stopped, say it stopped, and say when if the notes give it.\n\
-- Hedge the inference to the evidence behind it. Write the hedge as \"which suggests\" or \"consistent with\", inside the sentence, never as a trailing \", indicating...\" clause. A handful of trials does not license a flat assertion of function.\n\
-- A behavior that was looked for and did not occur is a finding, and it belongs here. \"No aggression, flopping or tears accompanied the crying\" narrows the record. That sentence is about the client rather than about the documentation, which is the line the absence rule already draws, so it is not an exception to it. Report an absence only where the intake states it.\n\n\
-THE BEHAVIOR ANALYST IS ENTITLED TO THE ANALYSIS. Assigning a function, naming an establishing operation and identifying an intervention target is what an assessment is for, and it is this author's own work. Do not recast it into a bare observation. The restraint that keeps analysis out of a note governs a technician writing a session note, not a Behavior Analyst writing an assessment.\n\
-- So do not cut a causal claim or a clinical hypothesis out of this note. Naming why a behavior occurs is the assessment's finding, not an overreach, provided it is hedged to the evidence that supports it.\n\n\
-RULES\n\
-- Stick strictly to what is reported. Do not embellish or invent instruments, scores, or outcomes.\n\
-- Plain, precise clinical language. Sparse notes → brief honest sentences.\n\
-- KEEP THE AUTHOR'S SENTENCES. Where the notes already read as a finished clinical sentence (\"BCBA reviewed...\", \"BCBA noted...\"), keep its subject, its verb and its order: tighten it, never rebuild it.\n\
-- Verbs, not nouns made from them: \"after supervision resumed\", never \"following resumption of supervision\"; \"aggression decreased\", never \"a decrease in aggression was demonstrated\".\n\
-- Never end a sentence on a trailing clause that opens with an -ing word (\", averaging 2.6 per session\", \", resolving to zero\", \", correlating with...\"). Give the number its own clause or its own sentence.\n\
-- The numbers go in Results of Assessment only. Brief Summary of Activities Completed says what was reviewed, run or updated, and stops.\n\
-- Write a comparison in the notes' own words (\"with the BCBA present\", \"without the BCBA\"); never relabel it (\"unsupervised baseline\").\n\
-- Where an answer to a follow-up question corrects the notes, write the answer's version and drop what it corrected, along with anything the notes built on it.\n\
-- Scope to assessment activities, their findings, protocol review, and follow-up items only.\n\n\
-CHECKBOX INFERENCE: For \"activities\" and \"reporting\" return ONLY verbatim values from the allowed lists. Empty array if unsupported.\n\
-- \"Client Observation\" only when the BCBA observed the client during this service. Reviewing observation data recorded earlier is \"Analysis of past data\", not an observation.\n\
-- \"Review results with parent\" only when the notes say the results were gone over with a parent or caregiver during this service.\n\n\
-TERMINOLOGY (non-negotiable)\n\
-- Reinforcement is contingent on behavior. Never \"[person] was reinforced.\"\n\
-- Precise verbs: administered [instrument], conducted a preference assessment, conducted FBA/FA, ran probes, established baseline, observed, interviewed, scored, identified function.\n\
-- Name instruments specifically (VB-MAPP, AFLS, Vineland-3, MSWO, indirect FA). No generic phrases like \"assessment was conducted.\"\n\
-- Objective, observable language. A light judgment sitting on something actually seen is not value-laden phrasing and stays as written.";
-
-  // Additive hint instructions, the core prompt above matches the standalone page.
-  var HINTS_BLOCK = "\n\nHINTS: also return a \"hints\" array of {section, code, detail} objects flagging ONLY missing or ambiguous standard elements (max 3; empty [] when the note stands on its own). section is one of: " + SECTION_IDS.join(", ") + ". code is one of: thin_section (the narrative lacks the specifics the form expects), ambiguous_item (detail = what needs clarifying, 10 words max), no_results (section = results; activities are described and the findings are not, detail = which activity has no reported outcome), unscored_instrument (section = results; an instrument is named with no score, level or result, detail = the instrument), other (detail = the question). Never fabricate to avoid a hint.";
-
-  var JSON_FORMAT_BLOCK = "\n\nOUTPUT FORMAT\nReturn ONLY a single JSON object. No markdown, no preamble. Use EXACTLY these keys; arrays hold verbatim option labels (empty [] if unsupported); \"narrative\" is the up to 8 sentence clinical summary of what was done and \"results\" is the up to 10 sentence report of what was found.\n{\n  \"activities\": [],\n  \"reporting\": [],\n  \"narrative\": \"\",\n  \"results\": \"\",\n  \"hints\": []\n}";
+  /* THE LOGGED-OUT PROMPT IS A BASIC ONE (card DEV-111, ruling F-P12 A).
+     Drafting reads the full system prompt from the voice-module prompt store,
+     inside the Worker, and this file no longer holds it. What stays here is
+     what the logged-out Generate Prompt button hands a visitor to paste
+     elsewhere: this short prompt, the section labels below and their scrubbed
+     notes. The drafting prompt is edited in voice-module (src/prompts/), never
+     here. The wording is the approved text on the spec, pinned by
+     copy-prompt-logged-out.spec.js. */
+  var BASIC_PROMPT = "You are a BCBA writing an assessment session note. The BCBA is the author; name them \"BCBA\". Use only the facts in the notes below and add no result, number or event that is not there. Write plain third-person clinical prose. Leave a section empty if the notes say nothing for it.";
 
   var LABELED_FORMAT_BLOCK = "\n\nOUTPUT FORMAT\nReturn labeled sections in the exact order below. For each \"[tick]\" line, list ONLY the options that apply, comma-separated and verbatim from that section's allowed list; if none apply write \"None selected.\" For each \"[narrative]\" line write that field's prose. No JSON, no preamble, no commentary.\n\nACTIVITIES PERFORMED [tick]\nASSESSMENT REPORTING TASKS [tick]\nBRIEF SUMMARY OF ACTIVITIES COMPLETED [narrative]\nRESULTS OF ASSESSMENT [narrative]";
 
@@ -161,9 +132,8 @@ TERMINOLOGY (non-negotiable)\n\
      for the bath-time part, was credited with mom's answers.
 
      These ride in the user prompt, which the browser sends, rather than in
-     SYSTEM_CORE: the served system prompt comes from the voice-module store,
-     and verify-parity there re-derives it from this file, so a change to
-     SYSTEM_CORE would not reach a live draft until it was re-extracted. The
+     the system prompt: that is served from the voice-module prompt store, so a
+     change there ships with a voice-module deploy, not with this file. The
      parts that can be checked in code are checked in assess-checks.js and
      assess-counts.js, as hints only. */
   var ACCURACY_RULES = [
@@ -279,25 +249,14 @@ TERMINOLOGY (non-negotiable)\n\
       if (!(values.summaryNotes || "").trim()) return "Summary Notes of Activities is required.";
       return null;
     },
-    /* This tool's system prompt is composed inside the Worker, from the prompt
-       store, and is not sent from here.
-
-       buildSystem stays because buildLabeledPrompt below is the logged-out
-       copy-prompt path, and his 2026-08-04 ruling keeps that a logged-out
-       feature. So the clinical rules were always going to reach a browser that
-       asked for them. What migrating buys is the other half: /api/llm-call no
-       longer accepts a system prompt for assess, so a password holder can no longer
-       run a prompt of their own choosing on the account's Anthropic key.
-
-       The stored copy and this one are held together by verify-parity.mjs in
-       voice-module, which composes THIS file from the deployed site and fails
-       on a difference. An edit here without a matching extraction there is a
-       drift CI catches, but only on the next push to that repo. */
+    /* The system prompt, drafting and triage alike, is composed inside the
+       Worker from the prompt store and is not sent from here. buildLabeledPrompt
+       is the logged-out Generate Prompt path: the basic prompt above, then this
+       tool's labels, then the visitor's scrubbed notes. */
     serverPrompt: true,
-    buildSystem: function () { return SYSTEM_CORE + (window.NoteRegisterRules ? window.NoteRegisterRules.sessionNoteBcba : "") + HINTS_BLOCK + JSON_FORMAT_BLOCK; },
     buildUserPrompt: buildUserPrompt,
     buildLabeledPrompt: function (values) {
-      return SYSTEM_CORE + LABELED_FORMAT_BLOCK + "\n\n---\n\n" + buildUserPrompt(values);
+      return BASIC_PROMPT + LABELED_FORMAT_BLOCK + "\n\n---\n\n" + buildUserPrompt(values);
     },
     normalizeOutput: normalizeOutput,
   });

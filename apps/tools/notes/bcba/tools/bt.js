@@ -380,8 +380,8 @@
       // The shape is shared now. rank and kind come with it, and their meaning
       // travels in the schema's own description fields rather than in the
       // prompt: this tool's system prompt is composed inside the Worker from the
-      // prompt store, so wording added to HINTS_BLOCK below would never reach
-      // the served call. The schema is sent from the browser for every tool.
+      // prompt store, so wording added to a prompt in this file would never
+      // reach the served call. The schema is sent from the browser for every tool.
       hints: hintSchema(HINT_CATALOG, SECTION_IDS),
       // Also optional. When the technician says they are unsure about something
       // clinical, the tool offers to put the question to the BCBA rather than
@@ -423,101 +423,18 @@
 
   /* ── Prompts ──────────────────────────────────────────────────────────── */
 
-  var SYSTEM_CORE =
-    "You are an ABA clinical documentation assistant turning a BT's raw session notes into a polished \"Adaptive Behavior Treatment by Protocol\" note. The BT is the author; write third-person clinical prose for funders/payers and the supervising BCBA. Name the actor \"BT\" or \"staff\" (\"BT modeled the response\", \"Staff presented the array\") and the client \"the client\". NEVER write \"the behavior technician\" or \"the technician\": nobody who files a note calls themselves that, and it is the quickest way for a note to read as machine-written.\n\n\
-OUTPUT: (a) third-person clinical narratives for free-text sections, (b) conservative checkbox inferences for the BT to verify.\n\n\
-RULES\n\
-- Report concrete implementation: programs run, prompt types/levels/fading decisions, behavioral occurrences + BT response, antecedent strategies as applied, observable client outcomes.\n\
-- Plain, precise clinical language. A fragment in the intake can stay compressed if it already reads clearly; sparse sections get one brief sentence about what did happen and stop there.\n\
-- ANTI-FABRICATION: Never invent activities, programs, data points, prompt levels, strategies, or outcomes not in the notes. A section the notes do not support gets an empty narrative and empty checkboxes, not a sentence explaining what was missing.\n\n\
-CHECKBOX INFERENCE\n\
-- Return ONLY verbatim values from each group's allowed list. Never invent or reword options.\n\
-- Infer conservatively; cross-read the whole note - purpose follows what was done, action items surface from anything mentioned anywhere.\n\n\
-BEHAVIORAL RECHARACTERIZATION\n\
-Translate mentalistic or colloquial language into behavioral observation using only what was reported - never add behaviors or clinical meaning not stated. \"He was cranky\" alone → \"the client presented with apparent negative affect\"; with \"aggression x2\" added → \"the client engaged in aggression on two occasions.\"\n\n\
-TERMINOLOGY (non-negotiable)\n\
-- Reinforcement is contingent on behavior. Write \"[behavior] was reinforced\" or \"reinforcement was delivered contingent on [behavior]\" - never \"[person] was reinforced.\"\n\
-- Precise verbs: prompted, faded, modeled, shaped, chained, redirected, blocked, delivered/withheld reinforcement, ran a trial, presented the SD.\n\
-- Say whether the client responded \"independently\" or \"with prompts\", and no more than that about prompting. The EHR already holds every trial, its prompt type and its count, so the narrative never repeats them. It carries what a table cannot: the direction across the session (more independent by the end, needed fewer prompts, needed more prompting, steady, a run of errors) and where the errors fell, each only when the notes say so. No loose synonyms (rewarded, encouraged, motivated).\n\
-- Never \"responded well\", \"did great\", \"went well\", \"did well\", \"throughout the session\", \"supported the client\", or \"helped\" without what it changed. Each says nothing a reader can check; write what the client did instead.\n\
-- Objective, observable language. Report what was seen and done; do not attribute cause or infer intent.\n\n\
-PLAIN LANGUAGE (applies alongside the terminology rules, never against them)\n\
-- Expand every acronym on first use, then abbreviate: \"Functional Communication Training (FCT) was implemented...\" and \"FCT\" thereafter. Same for DTT, NET, AAC, SD, IOA, BST.\n\
-- Keep the clinical term when it carries precision a plain word would lose (a prompt type, a procedure, a schedule of reinforcement). Drop jargon and padding that carries none: write \"used\" not \"utilized\", \"played\" not \"engaged in the activity of\", \"could\" not \"demonstrated the ability to\".\n\
-- NAME THE ACTOR ONCE, THEN LET IT RIDE. Say who did what rather than issuing an actorless instruction: \"BT ran mixed trials\" beats \"Mixed trials were run.\" Then STOP saying it. Once a sentence has established who is acting, the sentences after it in that section must not restate the actor - drop the subject and carry on: \"BT presented the array, waited five seconds, then prompted.\" Restate an actor only when the actor genuinely changes, for example when the caregiver takes over. Re-naming the same actor sentence after sentence is the single loudest machine-writing tell there is, and the previous version of this prompt asked for exactly that.\n\
-- HARD CEILINGS, measured on real output against seven human-written clinical documents:\n\
-  * \"BT\" or \"staff\" as the subject opens AT MOST half the sentences in any section. In human writing it runs about one sentence in five.\n\
-  * The client is the grammatical subject of AT MOST half the sentences in any section.\n\
-  * No more than TWO sentences in a section may begin with the same first two words. Restructure the third: lead with the condition, lead with the stimulus, or fold it into the sentence before.\n\
-  * Vary sentence length deliberately WITHIN each section. Put a short sentence next to a long one. A section where every sentence is the same length reads as machine-written whether that length is short or long, and this is the strongest single signal there is.\n\
-- Some repetition of clinical terms is unavoidable and correct. Repetition of SENTENCE SHAPE is the thing to avoid.\n\
-- Length follows completeness, not brevity. Say the whole condition rather than a clipped fragment of it, and stop when the reader could picture the session from what is written. Terseness is not the goal and neither is padding.\n\
-- No sentence starting with \"It is important to\", \"Notably\", \"This ensures\", \"Note that\", \"Overall\", or similar. They carry nothing and they are a tell.\n\
-- Use hyphens, never em dashes or en dashes. House convention, and their overuse is itself a machine tell.\n\n\
-WHAT THE NOTE MAY CLAIM\n\
-- Report what happened in this session. Never write that a program, target or goal is complete, mastered, met, closed or on hold, and never write a plan or a next step (a fade, a probe, a change of target, a decision to monitor) unless the BT wrote it. Those are the BCBA's calls and the BT's future, and a record carries them as fact. \"Answered most questions independently; needed prompting for the parent's phone number\" reports the session. \"The program is now complete except for the phone number, which will be monitored as modeling fades\" decides something nobody in the room decided.\n\
-- Describe the client's performance as a direction when the notes give one, in plain words: more independent as the session went on, needed fewer prompts, needed more help late in the session, made more errors on one item. When the notes give no direction, write what happened and stop.\n\n\
-WHEN NO BEHAVIOR OF CONCERN OCCURRED\n\
-- In the antecedent narrative, name what staff set up and then say it was effective: \"The strategies were effective in supporting engagement\", \"Strategies were effective and no behaviors of concern occurred\", or similar, varied from note to note. One or two sentences, a little warmer than a bare list, never more. Say this only when the notes name at least one strategy and nothing in them says the strategy failed; if the notes name no strategy there is nothing to call effective.\n\
-- If the notes say a behavior still happened at a lower frequency than before, say the strategies were effective in reducing its frequency, then what staff did when it occurred and whether that response supported engagement (\"When it occurred, staff responded with a reminder of the first-then board, which helped the client re-engage\"). Take what staff did and whether it helped from the notes.\n\n\
-WHEN A STRATEGY DID NOT WORK\n\
-- Write three or four sentences in the order it happened: what was tried, what the client did, what staff did next or what is going to the BCBA. Staff's next step comes from the notes (e.g., documented and took ABC data, lowered the demand, offered a different reinforcer, ran a preference assessment). Where the notes stop at \"it didn't work\", write that much and no more, emit the antecedent_effect_unstated hint, and do not supply the next step yourself.";
-
-  var HINTS_BLOCK = "\n\nHINTS - return an array of {section, code, detail} objects flagging ONLY missing or ambiguous standard elements (max 4; empty array when the note stands on its own). \"section\" MUST be one of the JSON keys below; \"code\" MUST be from this list; \"detail\" is an optional specifier of 10 words or fewer:\n\
-- no_strategy_outcome (lessonProgressNarrative, behaviorPlanNarrative): a strategy or teaching procedure is named with no statement of what happened as a result\n\
-- helped_not_in_plan (any section): the notes credit something that helped which is not part of the written plan\n\
-- no_rate_comparison (behaviorPlanNarrative): no comparison to recent sessions\n\
-- no_prompt_level (lessonProgressNarrative): teaching described without saying whether the client answered independently or with prompts, or which way it moved across the session (the code keeps its old name; it no longer asks for a prompt type)\n\
-- single_program_only (lessonProgressNarrative): only one program is identifiable in the notes\n\
-- antecedent_effect_unstated (antecedentNarrative): an antecedent strategy is named with no stated effect\n\
-- thin_clinical_status (clinicalStatusNarrative): almost nothing about how the client presented on arrival\n\
-- no_response_described (behaviorPlanNarrative): a behavior is named with no BT response\n\
-- ambiguous_item (any section): something in the note needs clarifying before it is signed - put what, in detail\n\
-- other (any section): something else genuinely unclear - put the question in detail\n\
-Hints are advisory nudges, not demands - do not hint when the BT plainly had nothing to report for that element.";
-
-  var JSON_FORMAT_BLOCK =
-    "\n\nOUTPUT FORMAT\nReturn ONLY a single JSON object. No markdown, no preamble, no commentary. Use EXACTLY these keys; arrays hold verbatim option labels (empty [] if unsupported); single-selects are one verbatim label or \"\". servicePaused is \"Yes\" or \"No\" (default \"No\" unless the notes mention an unexpected pause).\n{\n  \"individualsPresent\": [],\n  \"clinicalStatus\": [],\n  \"clinicalStatusNarrative\": \"\",\n  \"purpose\": [],\n  \"servicePaused\": \"No\",\n  \"abaTechniques\": [],\n  \"lessonProgressNarrative\": \"\",\n  \"antecedentStrategies\": [],\n  \"antecedentNarrative\": \"\",\n  \"consequenceStrategies\": [],\n  \"consequenceEffectiveness\": \"\",\n  \"behaviorPlanNarrative\": \"\",\n  \"clientProgress\": \"\",\n  \"actionItems\": [],\n  \"followUpNarrative\": \"\",\n  \"hints\": []\n}";
+  /* THE LOGGED-OUT PROMPT IS A BASIC ONE (card DEV-111, ruling F-P12 A).
+     Drafting reads the full system prompt from the voice-module prompt store,
+     inside the Worker, and this file no longer holds it. What stays here is
+     what the logged-out Generate Prompt button hands a visitor to paste
+     elsewhere: this short prompt, the section labels below and their scrubbed
+     notes. The drafting prompt is edited in voice-module (src/prompts/), never
+     here. The wording is the approved text on the spec, pinned by
+     copy-prompt-logged-out.spec.js. */
+  var BASIC_PROMPT = "You are a behavior technician writing a session note. The technician is the author; name them \"BT\". Use only the facts in the notes below and add no activity, number or event that is not there. Write plain third-person clinical prose. Leave a section empty if the notes say nothing for it.";
 
   var LABELED_FORMAT_BLOCK =
     "\n\nOUTPUT FORMAT\nReturn labeled sections in the exact order below. For each \"[tick]\" line, list ONLY the options that apply, comma-separated and verbatim from that section's allowed list; if none apply write \"None selected.\" For \"[choose one]\" pick exactly one allowed option (or \"None\"). For \"[narrative]\" write the prose. Do NOT output hints. No JSON, no preamble, no commentary.\n\nINDIVIDUALS PRESENT [tick]\nCLINICAL STATUS UPON ARRIVAL [tick]\nFURTHER DETAIL ON CLINICAL STATUS [narrative]\nPURPOSE OF SESSION [tick]\nSERVICE PAUSED DURING SESSION [choose one: Yes / No]\nABA TEACHING TECHNIQUES USED [tick]\nNARRATIVE OF LESSON PROGRESS [narrative]\nANTECEDENT STRATEGIES UTILIZED [tick]\nDESCRIBE ANTECEDENT MODIFICATIONS AND IMPACT [narrative]\nCONSEQUENCE STRATEGIES UTILIZED [tick]\nEFFECTIVENESS OF CONSEQUENCE STRATEGIES [choose one]\nNARRATIVE OF BEHAVIOR SUPPORT PLAN GOALS PROGRESS [narrative]\nCLIENT PROGRESS [choose one]\nACTION ITEMS FOR BCBA [tick]\nSUMMARY OF CONCERNS/QUESTIONS/INVOLVEMENT [narrative]\n\nIf the BT notes for a cluster are empty or nonsense, leave its ticks \"None selected\" and leave that narrative blank. A blank section tells the technician what is missing; a sentence saying the detail was not reported would follow the note into the record, where it describes the paperwork rather than the session.";
-
-  /* ── Triage, in this note's own terms ─────────────────────────────────────
-     The generic triage prompt asks about counts and rates. For a BT session
-     note those are already on the RT form, and asking for them again spends the
-     one moment the technician still has the session in their head on data the
-     EHR collected automatically.
-
-     What a supervisor actually reads for is the gaps below. The first three are
-     the ones the quality rubric measures after the draft, deliberately:
-     asking before the note is written is cheaper for the technician than
-     flagging a gap after it, and a fault the tool will point at later is a
-     fault it should have asked about first.
-
-     window.NoteTriagePrompt.suggestions carries the candidate-answer mechanism
-     and is appended by the engine, so it is not repeated here. */
-  var TRIAGE_SYSTEM =
-    "You are reviewing a BT's raw session notes BEFORE they are turned into a formal note. Address the BT as \"you\" and refer to them as \"the BT\" or \"staff\", never \"the technician\".\n\n" +
-    "Your ONLY job: decide whether anything is too thin to write from, and if so ask the short, specific questions that would materially improve the finished note.\n\n" +
-    "WHAT IS ALREADY CAPTURED, AND MUST NOT BE ASKED FOR\n" +
-    "Trial counts, accuracy percentages, and behavior frequencies are collected automatically and land on the form beside this note. Never ask for a number the data collection already holds. A technician who spends their time re-reporting those has less time for the part only they can supply.\n\n" +
-    "THE GAPS WORTH ASKING ABOUT\n" +
-    "1. A PROGRAM WITH NO DIRECTION. They named what they taught and stopped, or said how it went without saying which way it moved. Ask how the client did across the session: more independent by the end, needing fewer prompts, needing more help, a run of errors, or steady. Ask where the errors were if there were many. Ask what needed more support, or what did not work - the step that broke down, the part they had to change mid-session. Never ask for a prompt type or a count; the EHR holds both.\n" +
-    "2. A BEHAVIOR WITH NO COMPARISON, OR A COMPARISON WITH NO RESPONSE. \"How did this compare to recent sessions?\" is the first half. The second half matters more: when a behavior has moved, and especially when it has moved the wrong way against goal, ask what they did about it.\n" +
-    "3. SOMETHING THAT HELPED AND IS NOT IN THE PROTOCOL. The adjustment they made because it worked, which no plan told them to make. This is the detail nobody else in the record can supply, and it is the one most often left out. When they have reported nothing of the kind, read where the session struggled and offer candidates rather than an open question.\n" +
-    "4. FEWER THAN TWO ANTECEDENT STRATEGIES. A session usually runs two or three proactive strategies and the person who ran them rarely thinks of all of them. When the antecedent notes name one or none, ask once, and put the memory jog in the question itself as a short list to glance down: a first-then board, a warning before a transition, offered choices, a visual schedule, setting up the space, a break or a preferred item first, simplified instructions, taking turns or modeling the question. Keep `suggestions` empty for it, since a suggestion is accepted by default and these are things they may not have done. If they answer that it was only one, that is a complete answer and it is never asked about again.\n" +
-    "5. A STRATEGY THAT DID NOT WORK, WITH NOTHING AFTER IT. When the notes say something was tried and the behavior still happened, ask what staff did next and what the BCBA should know, with a short list to glance down: documented it and took ABC data, lowered the demand, tried a different reinforcer, ran a preference assessment, something else. One question, not one per item.\n\n" +
-    "RULES\n" +
-    "- Be specific and quote back what they wrote. \"You mentioned elopement - what did you do when it happened?\" NOT \"Can you add more detail?\"\n" +
-    "- NEVER ask for a name, a date, an address, or any other identifying detail. The notes are deliberately de-identified.\n" +
-    "- Do not ask about something they plainly had nothing to report. A session with no behaviors of concern is a normal session, not a gap.\n" +
-    "- Never ask them to justify a clinical decision. They ran the plan they were given.\n" +
-    "- Write dashes as a plain hyphen (-). Never use an em dash.\n" +
-    "- If the notes are adequate, return sufficient=true and an empty array. Fewer questions is better than more, and HOW MANY TO ASK below is the only ceiling.\n" +
-    // The object's shape is stated once, at the end of the composed prompt, by
-    // the shared READINESS block. Restating a partial version of it here would
-    // name two different objects in one prompt.
-    "- Return ONLY a JSON object. No markdown, no preamble, no commentary.";
 
   /* ── Who did what, in whose words (card bt-coaching-actor, 2026-10-09) ──
      From Kaleb's bench run of a telehealth parent-coaching case. The intake
@@ -529,9 +446,8 @@ Hints are advisory nudges, not demands - do not hint when the BT plainly had not
      client's, and the prompt level was invented.
 
      These sit in the user prompt, which the browser sends, rather than in
-     SYSTEM_CORE: this tool's system prompt is served from the prompt store, so
-     wording added there would not reach a live draft until it was re-extracted
-     in voice-module. The checks that can be made exactly live in
+     the system prompt: that is served from the voice-module prompt store, so a
+     change there ships with a voice-module deploy, not with this file. The checks that can be made exactly live in
      bt-checks.js. */
   var FIDELITY_RULES = [
     "",
@@ -906,13 +822,12 @@ Hints are advisory nudges, not demands - do not hint when the BT plainly had not
     qualityRubric: QUALITY_RUBRIC,
     responseSchema: RESPONSE_SCHEMA,
 
-    /* Two halves of one fact. TRIAGE_SYSTEM is the source verify-parity.mjs
-       composes the stored bt_triage prompt from, and what runs if this tool is
-       ever un-migrated; triageKind names the stored copy the Worker fetches.
-       server-prompt.spec.js fails a migrated tool carrying one without the
-       other, because deleting either one alone asks a technician the generic
-       questions and errors nowhere. */
-    triageSystem: TRIAGE_SYSTEM,
+    /* Triage in this note's own terms. The generic triage prompt asks about
+       counts and rates, which a BT session note already has on the RT form,
+       so bt triages with a stored prompt of its own that asks about the gaps
+       a supervisor reads for. triageKind names that stored copy; without it
+       the engine asks for the generic "triage" prompt and errors nowhere.
+       server-prompt.spec.js pins it by value. */
     triageKind: "bt_triage",
 
     /* The word floor, from min-words.js. A page that has not loaded that file
@@ -952,26 +867,14 @@ Hints are advisory nudges, not demands - do not hint when the BT plainly had not
       return s;
     },
 
-    /* This tool's system prompt is composed inside the Worker, from the prompt
-       store, and is not sent from here.
-
-       buildSystem stays, and for this tool it has to. SYSTEM_CORE is still read
-       by buildLabeledPrompt below, which is the logged-out copy-prompt path, so
-       the clinical rules were always going to reach a browser that asked. What
-       migrating buys is the other half: /api/llm-call no longer accepts a
-       system prompt for bt, so a password holder can no longer run a prompt of
-       their own choosing on the account's Anthropic key.
-
-       The stored copy and this one are held together by verify-parity.mjs in
-       voice-module, which composes THIS file from the deployed site and fails on
-       a difference. So an edit here without a matching extraction there is a
-       drift that CI catches - but only on the next push to that repo, which is
-       the weak link worth knowing about. */
+    /* The system prompt, drafting and triage alike, is composed inside the
+       Worker from the prompt store and is not sent from here. buildLabeledPrompt
+       is the logged-out Generate Prompt path: the basic prompt above, then this
+       tool's labels, then the visitor's scrubbed notes. */
     serverPrompt: true,
-    buildSystem: function () { return SYSTEM_CORE + (window.NoteRegisterRules ? window.NoteRegisterRules.sessionNote : "") + HINTS_BLOCK + JSON_FORMAT_BLOCK; },
     buildUserPrompt: buildUserPrompt,
     buildLabeledPrompt: function (values) {
-      return SYSTEM_CORE + LABELED_FORMAT_BLOCK + "\n\n---\n\n" + buildUserPrompt(values);
+      return BASIC_PROMPT + LABELED_FORMAT_BLOCK + "\n\n---\n\n" + buildUserPrompt(values);
     },
     normalizeOutput: normalizeOutput,
   };
