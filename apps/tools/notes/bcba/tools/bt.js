@@ -819,6 +819,13 @@
     formSections: FORM_SECTIONS,
     hintCatalog: HINT_CATALOG,
     strategyOwnership: STRATEGY_OWNERSHIP,
+    /* The particulars check (DEV-3, particulars.js) takes quotes, durations
+       and clock times here and no counts: the narrative guidance leaves prompt
+       types, counts and percentages to the EHR. A duration in a clause that
+       names a prompt or a delay is skipped too, because the rule above says
+       "independently" or "with prompts" and no more about prompting. */
+    particularKinds: ["quote", "duration", "time"],
+    particularSkipPromptDurations: true,
     qualityRubric: QUALITY_RUBRIC,
     responseSchema: RESPONSE_SCHEMA,
 

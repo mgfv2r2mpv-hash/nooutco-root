@@ -359,5 +359,7 @@
     parseRow: parseRow,
     parseRows: parseRows,
     PRESELECT_CAP: PRESELECT_CAP,
+    // Read by particulars.js's test, which pins its prompt-code list to this one.
+    KNOWN_CODES: KNOWN_CODES.slice(),
   };
 })();

@@ -754,6 +754,7 @@ function RevisionPanel({
   changes, onApproveChange, onRevertChange, onEditChange, onGoToSection,
   asks, onSendAsks, onGoToAsk, onAskChange,
   expertQuestions, expertAnswers, onExpertAnswer, onSendExpertAnswers, claimAnswers, onClaimAnswer,
+  particulars, onPlaceParticular,
 }) {
   const scrollRef = React.useRef(null);
   const inputRef = React.useRef(null);
@@ -1228,6 +1229,36 @@ function RevisionPanel({
             </div>
           </div>
         ))}
+        {/* The particulars check (DEV-3). The count says what went back into
+            the draft; each row is one the check could not place, and a click
+            sends it as one turn. Nothing of this is on the section card, per
+            the 1 Sep ruling: "by a click and not by a paragraph growing the
+            section card". */}
+        {particulars && (particulars.restored > 0 || (particulars.unplaced || []).length > 0) && (
+          <div className="particulars" data-testid="panel-particulars">
+            {particulars.restored > 0 && (
+              <p className="particulars-count">{"Put back from your notes: " + particulars.restored}</p>
+            )}
+            {(particulars.unplaced || []).length > 0 && (
+              <React.Fragment>
+                <p className="particulars-head">From your notes, not in the draft</p>
+                {particulars.unplaced.map((row) => (
+                  <button
+                    key={row.key}
+                    type="button"
+                    className="particulars-row"
+                    data-panel-particular={row.key}
+                    data-particular-kind={row.kind}
+                    disabled={loading}
+                    onClick={() => onPlaceParticular && onPlaceParticular(row)}
+                  >
+                    {row.text}
+                  </button>
+                ))}
+              </React.Fragment>
+            )}
+          </div>
+        )}
         {/* The expert's questions (his ruling of 2026-10-04). Send shows once
             something is typed, and sends every typed answer in one revision. */}
         {Array.isArray(expertQuestions) && expertQuestions.length > 0 && (

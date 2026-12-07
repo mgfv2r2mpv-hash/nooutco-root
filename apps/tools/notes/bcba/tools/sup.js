@@ -355,6 +355,9 @@
     ],
     groupOptions: GROUP_OPTIONS,
     formSections: FORM_SECTIONS,
+    /* The particulars a first draft lost and the check puts back (DEV-3,
+       particulars.js). All five kinds; a clock time is one by his D2 b. */
+    particularKinds: ["number", "duration", "quote", "promptCode", "time"],
     // The narrative sections the repeat check compares, in note order.
     repeatSections: ["progress", "programming", "behavior", "feedback"],
     hintCatalog: HINT_CATALOG,

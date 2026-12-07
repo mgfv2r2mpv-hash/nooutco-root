@@ -3929,6 +3929,11 @@ export const AUDIT_TYPES = new Set([
   "corrections_mark",
   "corrections_done",
   "function_claim_answered",
+  /* THE PARTICULARS CHECK (DEV-3), added in the same commit as the browser
+     call that emits it. How many particulars the first draft lost, how many
+     the page put back, and how many it listed in the panel instead, by kind.
+     Integers only: never the number, the quote or the code it found. */
+  "particulars",
   /* The expert's questions answered in the NoMe panel (2026-10-04,
      expert-questions.js): how many were answered and how many were shown, two
      integers and never a word of a question or an answer. */
