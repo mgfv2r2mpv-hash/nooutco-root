@@ -735,7 +735,10 @@ test.describe('the analysis rules reach the technician tool and no other', () =>
     // It wrote "The Behavior Analyst modeled" three times, because the prompt's
     // own worked example was that phrase.
     expect(system).not.toContain('The Behavior Analyst modeled');
-    expect(system).toContain('name the actor by role, bare, with no article');
+    // The bare-everywhere wording gave way to F-P7 A on DEV-38 (2026-12-07):
+    // "BCBA" bare at a sentence start, "the BCBA" inside one. The tool-by-tool
+    // test below pins the new wording.
+    expect(system).not.toContain('bare, with no article');
     // It was asked for "polished" prose against a register block that asks for
     // the opposite.
     expect(system).not.toContain('polished third-person');
@@ -776,6 +779,87 @@ test.describe('the analysis rules reach the technician tool and no other', () =>
     }
     return out;
   }
+
+  /* A BARE "BCBA" INSIDE A SENTENCE, in a worked example. His ruling on DEV-38
+     (#220), F-P7 A, 2026-12-07: "BCBA" bare at the start of a sentence, "the
+     BCBA" inside one, in parent, sup and assess. #220 in his words: "I am tired
+     of changing it to "BCBA" at sentence start and "the BCBA" within
+     sentences." A quoted, non-negated example that puts a lower-case word, a
+     comma or a semicolon right before a bare BCBA teaches the model the shape
+     he keeps fixing. The polarity rules are articledExamples' own. */
+  function bareBcbaMidSentence(text) {
+    const s = String(text);
+    const out = [];
+    let prevEnd = 0;
+    let negated = false;
+    for (const m of s.matchAll(/"([^"]{4,200})"/g)) {
+      const tail = s.slice(prevEnd, m.index).slice(-20);
+      if (/\b(?:never|not|rather than)\b/i.test(tail)) negated = true;
+      else if (!/^[\s,]*(?:or|and)[\s,]*$/i.test(tail)) negated = false;
+      if (!negated && /(?:(?:^|[^A-Za-z])(?!the\b)[a-z][a-z']*|[,;])\s+BCBA\b/.test(m[1])) out.push(m[1]);
+      prevEnd = m.index + m[0].length;
+    }
+    return out;
+  }
+
+  for (const id of ['parent', 'sup', 'assess']) {
+    test(`${id}'s core names the BCBA bare at a sentence start and the BCBA inside one`, async ({ page }) => {
+      await page.goto('/notes/bcba/index.html');
+      await page.waitForFunction(() => !!(window.NOTE_TOOLS && window.NOTE_TOOLS.length));
+      const system = await page.evaluate((tid) => window.NOTE_TOOLS.find((t) => t.id === tid).buildSystem(), id);
+      expect(system).toContain('At the start of a sentence write "BCBA" bare');
+      expect(system).toContain('Inside a sentence write "the BCBA"');
+      expect(system).toContain('Never "The Behavior Analyst" or "the behavior analyst"');
+      // The old rule and the reason it gave, which now argues against the new one.
+      expect(system).not.toContain('bare, with no article');
+      expect(system).not.toContain('the article is the tell');
+    });
+
+    test(`${id}: no worked example writes BCBA bare inside a sentence`, async ({ page }) => {
+      await page.goto('/notes/bcba/index.html');
+      await page.waitForFunction(() => !!(window.NOTE_TOOLS && window.NOTE_TOOLS.length));
+      const system = await page.evaluate((tid) => window.NOTE_TOOLS.find((t) => t.id === tid).buildSystem(), id);
+      expect(bareBcbaMidSentence(system),
+        'a worked example writes BCBA bare inside a sentence, and the model copies its examples').toEqual([]);
+    });
+  }
+
+  /* The opening sup tells the model to use when no technician was present. It
+     rides in the user prompt, in single quotes, so the guard above cannot see it. */
+  test('sup\'s no-technician opening says the BCBA', async ({ page }) => {
+    await page.goto('/notes/bcba/index.html');
+    await page.waitForFunction(() => !!(window.NOTE_TOOLS && window.NOTE_TOOLS.length));
+    const user = await page.evaluate(() => window.NOTE_TOOLS.find((t) => t.id === 'sup').buildUserPrompt({ btPresent: false }));
+    expect(user).toContain("'No technician was present; the BCBA performed…'");
+    expect(user).not.toContain('Behavior Analyst performed');
+  });
+
+  test('the inside-a-sentence guard reads a prohibition as a prohibition', () => {
+    const forbids = 'Never write "and BCBA modeled the step" or "so BCBA reviewed the data".';
+    expect(bareBcbaMidSentence(forbids), 'a prohibition was read as an example').toEqual([]);
+
+    const teaches = 'Example: "Caregiver was inconsistent, so BCBA modeled with feedback."';
+    expect(bareBcbaMidSentence(teaches), 'a bare BCBA after a lower-case word went unflagged').toHaveLength(1);
+
+    const semicolon = 'Begin with: "No technician was present; BCBA performed the probe."';
+    expect(bareBcbaMidSentence(semicolon), 'a bare BCBA after a semicolon went unflagged').toHaveLength(1);
+
+    const comma = 'Example: "After the probe, BCBA reviewed the data."';
+    expect(bareBcbaMidSentence(comma), 'a bare BCBA after a comma went unflagged').toHaveLength(1);
+
+    const start = 'Example: "BCBA modeled the routine."';
+    expect(bareBcbaMidSentence(start), 'a sentence-start BCBA was flagged').toEqual([]);
+
+    const articled = 'Example: "Caregiver rehearsed the routine and the BCBA modeled the next step."';
+    expect(bareBcbaMidSentence(articled), 'the BCBA inside a sentence was flagged').toEqual([]);
+
+    const afterStop = 'Example: "Caregiver rehearsed the chain. BCBA modeled the step."';
+    expect(bareBcbaMidSentence(afterStop), 'a BCBA opening a second sentence was flagged').toEqual([]);
+
+    // A negator far upstream must not silence the example after it.
+    const far = 'fold rationale inline, not as a separate sentence. Example: "Data were flat, so BCBA modeled."';
+    expect(bareBcbaMidSentence(far), 'a distant "not" silenced a real example').toHaveLength(1);
+  });
 
   /* THE WORKED EXAMPLES, which is where the model actually learns the voice.
      castor-cfae8acd, reviewing this PR: :112 told it to name the actor bare
