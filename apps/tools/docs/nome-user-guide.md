@@ -72,7 +72,7 @@ Before anything is sent, NoMe replaces names with role words such as `[CLIENT]`,
 
 ### Words for tokens
 
-If the note contains role tokens such as `[CLIENT]`, a **Words for tokens** table appears at the top of the note card, above the sections. The grey text inside each empty box is the original word NoMe replaced, so you can see which name each token stands for. Type the real word for a token and the note and your copies show that word. The footnote reads: "Shown in the note and in copies. Sent to NoMe as tokens. A blank field keeps the token. Cleared on each new note."
+If the note contains role tokens such as `[CLIENT]`, a **Words for tokens** table appears at the top of the note card, above the sections. The grey text inside each empty box is the original word NoMe replaced, so you can see which name each token stands for. Type the real word for a token and the note and your copies show that word. A token left blank stays `[CLIENT]` in the note, and Copy gives it without brackets: `CLIENT`, and `[CAREGIVER-2]` becomes `CAREGIVER2`, so a double-click selects the whole token in the EHR. The footnote reads: "Shown in the note and in copies. Sent to NoMe as tokens. A blank field keeps the token. Copy drops its brackets. Cleared on each new note."
 
 These words are kept in memory only. A new Generate, a Clear, or a reload empties them. What lands on your clipboard when you Copy is the note with these real words put back, so check what you copy before you paste it anywhere.
 
@@ -135,7 +135,7 @@ There are three ways to change a draft. Pick by what you want.
 
 ### Preview and Raw text
 
-The note card has a **Preview / Raw text** toggle (your choice is remembered per tool). For a single card, Raw text shows what its Copy button would put on the clipboard (Copy All and the SAP group buttons add headings or labels). Editing a narrative in Raw text clears that section's marks and Deletions list for good. Only narrative cards can be edited in Raw text; edit tables and tick-box cards in Preview.
+The note card has a **Preview / Raw text** toggle (your choice is remembered per tool). For a single card, Raw text shows what its Copy button would put on the clipboard, except that Copy drops the brackets of a role token (Copy All and the SAP group buttons add headings or labels). Editing a narrative in Raw text clears that section's marks and Deletions list for good. Only narrative cards can be edited in Raw text; edit tables and tick-box cards in Preview.
 
 ### Other revision details
 
@@ -152,7 +152,7 @@ The note card has a **Preview / Raw text** toggle (your choice is remembered per
 - On the **SAP** tab the EHR has four boxes, so a bar appears above the first card of each group: **Copy Treatment Goal (Refined)**, **Copy Exercise**, **Copy Generalization**, **Copy Error Correction**. Each puts the group's cards together with labels like "Purpose:" and "Teaching Strategy:".
 - In the Supervision goals table every cell has its own **Copy** button.
 - A copied tick list reads "A, B, C", or "None selected".
-- Copy puts the real words from "Words for tokens" in place of role tokens.
+- Copy puts the real words from "Words for tokens" in place of role tokens, and drops the brackets of a token left blank: `[CLIENT]` copies as `CLIENT`.
 - **Copy shows "Copied!" even if the browser refused the clipboard.** Paste once into the EHR to be sure.
 
 ---
@@ -241,7 +241,7 @@ After the draft, a strip of chips appears above the Goals table, one per goal No
 ### Supervision-specific notes
 
 - NoMe is told to keep Overall Client Progress at "moderate" when you write a stall or a new behavior. The code does not enforce this; it only adds a hint ("Progress picked substantial, but the notes mention “…”; check it.") when the draft picked it anyway. You do not pick this card; check it yourself.
-- When the BT toggle is **No**, the Feedback section starts "No technician was present; Behavior Analyst performed…".
+- When the BT toggle is **No**, the Feedback section starts "No technician was present; the BCBA performed…".
 - "Repeats <section>" hints appear when a sentence says nearly the same thing as an earlier section.
 
 ---
