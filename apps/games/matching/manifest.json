@@ -443,11 +443,8 @@
   },
   "pathAliases": {
     "_Resources/_imgSource/T_animals/bear.jpg": "/shared/stimuli/img/T_animals/bear.jpg",
-    "_Resources/_imgSource/T_animals/bear.svg": "/shared/stimuli/img/T_animals/bear.jpg",
     "_Resources/_imgSource/T_animals/bird.jpg": "/shared/stimuli/img/T_animals/bird.jpg",
-    "_Resources/_imgSource/T_animals/bird.svg": "/shared/stimuli/img/T_animals/bird.jpg",
     "_Resources/_imgSource/T_animals/butterfly.jpg": "/shared/stimuli/img/T_animals/butterfly.jpg",
-    "_Resources/_imgSource/T_animals/butterfly.svg": "/shared/stimuli/img/T_animals/butterfly.jpg",
     "_Resources/_imgSource/T_animals/cat.jpg": "/shared/stimuli/img/T_animals/cat.jpg",
     "_Resources/_imgSource/T_animals/cat.svg": "/shared/stimuli/img/T_animals/cat.jpg",
     "_Resources/_imgSource/T_animals/dog.jpg": "/shared/stimuli/img/T_animals/dog.jpg",
