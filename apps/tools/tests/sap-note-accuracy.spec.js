@@ -15,8 +15,8 @@ import vm from 'node:vm';
  * of the same block, so every check is pinned in both directions.
  *
  * Everything runs the real files in a bare vm: no server, no model call. The
- * served system prompt is not touched (voice-module parity), and a test pins
- * that. */
+ * served system prompt is not touched, and voice-module's
+ * prompt-api/test/sap_design-prompt-content.test.js pins that. */
 
 const ROOT = join(__dirname, '..', 'notes/bcba');
 const CASES = JSON.parse(readFileSync(join(__dirname, '..', 'scripts/bench/cases/sap.json'), 'utf8')).cases;
@@ -25,7 +25,7 @@ const byId = (id) => CASES.find((c) => c.id === id);
 function load({ withChecks = true, log = console } = {}) {
   const win = {};
   const ctx = vm.createContext({ window: win, console: log });
-  const files = ['note-tools-util.js', 'register-rules.js']
+  const files = ['note-tools-util.js']
     .concat(withChecks ? ['tools/sap-numbers.js', 'tools/sap-checks.js'] : [], ['tools/sap.js']);
   for (const f of files) {
     vm.runInContext(readFileSync(join(ROOT, f), 'utf8'), ctx, { filename: f });
@@ -101,9 +101,8 @@ test.describe('the user prompt carries the rules, and the served system prompt i
     expect(labeled).not.toMatch(/\u2014/);
   });
 
-  test('the served system prompt is untouched, so voice-module parity holds', () => {
-    expect(sap.buildSystem()).not.toMatch(/WHAT THE BCBA SET STANDS/);
-  });
+  // That these rules stay out of the stored system prompt is pinned in
+  // voice-module, prompt-api/test/sap_design-prompt-content.test.js (card DEV-111).
 });
 
 test.describe('1. a prompting direction he stated stands (AAC manding)', () => {

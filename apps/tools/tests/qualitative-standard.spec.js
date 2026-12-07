@@ -32,14 +32,18 @@ const ready = async (page) => {
 
 const bt = (page, fn) => page.evaluate(fn);
 
+/* CROSS-REPO PIN. The prompt half of the hint-code checks below (that the
+   stored bt prompt never lists no_behavior_count, and does list
+   no_strategy_outcome and helped_not_in_plan with their sections) is pinned in
+   voice-module prompt-api/test/bt-prompt-content.test.js, since the system
+   prompt left the public files with card DEV-111. This file keeps the schema
+   half against the same codes, so change both files together. */
 test.describe('the generator stops asking for data the EHR attaches', () => {
-  let system;
   let user;
   let schema;
 
   test.beforeEach(async ({ page }) => {
     await ready(page);
-    system = await bt(page, () => window.NOTE_TOOLS.find((t) => t.id === 'bt').buildSystem());
     schema = await bt(page, () => JSON.stringify(window.NOTE_TOOLS.find((t) => t.id === 'bt').responseSchema));
     user = await bt(page, () => window.NOTE_TOOLS.find((t) => t.id === 'bt').buildUserPrompt({
       placeOfService: 'Home',
@@ -55,7 +59,6 @@ test.describe('the generator stops asking for data the EHR attaches', () => {
     // The enum is built from the catalog, so the serialized schema is proof of
     // what the model is allowed to emit.
     expect(schema).not.toContain('no_behavior_count');
-    expect(system).not.toContain('no_behavior_count');
   });
 
   test('the narrative guidance no longer opens with quantitative where reported', async () => {
@@ -76,13 +79,11 @@ test.describe('the generator stops asking for data the EHR attaches', () => {
 });
 
 test.describe('the two gaps the handout wants and could not reach', () => {
-  let system;
   let user;
   let schema;
 
   test.beforeEach(async ({ page }) => {
     await ready(page);
-    system = await bt(page, () => window.NOTE_TOOLS.find((t) => t.id === 'bt').buildSystem());
     schema = await bt(page, () => JSON.stringify(window.NOTE_TOOLS.find((t) => t.id === 'bt').responseSchema));
     user = await bt(page, () => window.NOTE_TOOLS.find((t) => t.id === 'bt').buildUserPrompt({
       placeOfService: 'Home', fSession: '', fLesson: 'Ran tacting.', fAntecedent: 'Warned before transitions.',
@@ -92,12 +93,10 @@ test.describe('the two gaps the handout wants and could not reach', () => {
 
   test('a strategy named without its outcome has a channel', async () => {
     expect(schema).toContain('no_strategy_outcome');
-    expect(system).toMatch(/no_strategy_outcome \(lessonProgressNarrative, behaviorPlanNarrative\)/);
   });
 
   test('something that helped and is not in the plan has a channel', async () => {
     expect(schema).toContain('helped_not_in_plan');
-    expect(system).toMatch(/helped_not_in_plan \(any section\)/);
   });
 
   test('the teaching narrative names all three parts, not just the first two', async () => {

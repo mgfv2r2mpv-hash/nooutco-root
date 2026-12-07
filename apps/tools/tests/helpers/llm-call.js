@@ -46,8 +46,9 @@ export const isTriageCall = (body) =>
  * only the measured per-note block, because the rest is composed server-side
  * and no test can see it from here. Assertions about a style card, a sentence
  * target or an intake-voice line read the same either way. Assertions about the
- * tool's own clinical rules do NOT - those moved to voice-module, and the specs
- * that guard them go through buildSystem() instead.
+ * tool's own clinical rules do NOT - those moved to voice-module, and since
+ * card DEV-111 the public files carry no system prompt at all, so they are
+ * pinned there against the stored text, in prompt-api/test/<key>-prompt-content.*.test.js.
  */
 export const browserSystem = (body) =>
   body && typeof body.system_suffix === 'string' ? body.system_suffix : (body && body.system) || '';

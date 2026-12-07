@@ -24,6 +24,12 @@ import { refusedKeywords } from './helpers/schema.js';
  * "Minimize them but a truly bad note may need more than 3 clarifications." A
  * note that is nearly ready cannot be improved by five questions, and a note
  * that is barely a note cannot be rescued by one.
+ *
+ * The prompt text that states the bands and the `bar` field lives in the
+ * voice-module prompt store now (card DEV-111), and is pinned there in
+ * prompt-api/test/triage-prompt-content.test.js, with the no-flat-three check
+ * for bt and sap in bt_triage- and sap_design_triage-prompt-content.test.js.
+ * This file keeps the schema and the engine's bound.
  */
 
 function tokenFor(tools = ['bt']) {
@@ -106,54 +112,6 @@ const five = (readiness, bars = ['B4', 'B5', 'B6', 'B7', 'B9']) => ({
     suggestions: [],
     bar,
   })),
-});
-
-/* ── The prompt, which is where the ceiling and the field are stated ─────── */
-
-test.describe('the prompt that sets the ceiling', () => {
-  test('the ceiling is stated as bands rather than as a flat three', async ({ page }) => {
-    await page.goto('/notes/bt/');
-    const t = await page.evaluate(() => window.NoteTriagePrompt);
-    expect(t.readiness).toContain('HOW MANY TO ASK');
-    // Each band names its own ceiling, and the bottom one is the reason this
-    // exists: a truly bad note may need more than three.
-    expect(t.readiness).toMatch(/85-100\s+At most 1/);
-    expect(t.readiness).toMatch(/60-84\s+At most 2/);
-    expect(t.readiness).toMatch(/30-59\s+At most 3/);
-    expect(t.readiness).toMatch(/0-29\s+At most 5/);
-  });
-
-  test('no triage prompt still asserts a flat ceiling of three', async ({ page }) => {
-    await page.goto('/notes/bt/');
-    const prompts = await page.evaluate(() => {
-      const out = { shared: window.NoteTriagePrompt.full };
-      (window.NOTE_TOOLS || []).forEach((t) => { if (t.triageSystem) out[t.id] = t.triageSystem; });
-      return out;
-    });
-    expect(Object.keys(prompts).length, 'no tool override was loaded to check').toBeGreaterThan(1);
-    // Two ceilings in one prompt is the defect this shape has already produced
-    // once, when bt's rules block named a different object than the readiness
-    // block did. A band table under a hard three is the same mistake.
-    for (const [name, text] of Object.entries(prompts)) {
-      expect(text, `${name} still asks for at most 3`).not.toMatch(/at most 3 short/i);
-      expect(text, `${name} still calls three the ceiling`).not.toMatch(/three is a ceiling/i);
-      // And the same shape, for the same reason: a partial object stated in a
-      // tool's own rules is a second object once the readiness block states the
-      // real one.
-      expect(text, `${name} states a second object shape`)
-        .not.toMatch(/Return ONLY a JSON object: \{/);
-    }
-  });
-
-  test('the closing shape line names the field the questions carry', async ({ page }) => {
-    await page.goto('/notes/bt/');
-    const readiness = await page.evaluate(() => window.NoteTriagePrompt.readiness);
-    expect(readiness).toContain('"bar"');
-    // A tool whose prompt supplies no bar has to be told what to send, or it
-    // sends whatever it thinks the field means.
-    expect(readiness).toMatch(/where this prompt has given you one/i);
-    expect(readiness).toMatch(/Never invent an id/i);
-  });
 });
 
 /* ── The schema, which is what the model is actually held to ─────────────── */

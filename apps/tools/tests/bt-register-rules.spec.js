@@ -29,52 +29,10 @@ let score, metrics;
 const ROOT = join(__dirname, '..');
 const fixture = (n) => readFileSync(join(ROOT, 'tests/fixtures/notes', n), 'utf8');
 
-test.describe('the prompt carries the rules that made SAP work', () => {
-  let system;
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/notes/bt/');
-    await page.waitForFunction(() => !!(window.NOTE_TOOLS && window.NOTE_TOOLS.length));
-    system = await page.evaluate(() => window.NOTE_TOOLS.find((t) => t.id === 'bt').buildSystem());
-  });
-
-  test('it says to name the actor once and then stop', async () => {
-    expect(system).toMatch(/LET IT RIDE/);
-    expect(system).toMatch(/must not restate the actor/i);
-  });
-
-  test('the old instruction to name an actor every sentence is gone', async () => {
-    // This is the rule that caused it. Its removal is the fix, so its absence
-    // is the thing worth pinning.
-    expect(system).not.toMatch(/every sentence about a procedure should be attributable/i);
-  });
-
-  test('it carries countable ceilings, not preferences', async () => {
-    expect(system).toMatch(/HARD CEILINGS/);
-    expect(system).toMatch(/AT MOST half the sentences/);
-    // The measured human rate, which is what makes the ceiling defensible.
-    expect(system).toMatch(/one sentence in five/i);
-    expect(system).toMatch(/no more than TWO sentences .* same first two words/is);
-  });
-
-  test('it distinguishes repeated terms from repeated sentence shape', async () => {
-    // Clinical writing repeats clinical terms and must be allowed to. The thing
-    // to avoid is the shape.
-    expect(system).toMatch(/repetition of SENTENCE SHAPE/i);
-  });
-
-  test('it bans the empty openers', async () => {
-    expect(system).toMatch(/It is important to/);
-    expect(system).toMatch(/This ensures/);
-  });
-
-  test('it asks for completeness rather than brevity', async () => {
-    // Mandating terseness is what produced the flagged sections on SAP. The
-    // measured lesson was that the opposite of terse is specificity, not padding.
-    expect(system).toMatch(/Length follows completeness, not brevity/i);
-    expect(system).toMatch(/neither is padding/i);
-  });
-});
-
+/* The half of this spec that read the prompt (buildSystem) moved with the
+   prompt itself, card DEV-111: voice-module's
+   prompt-api/test/bt-prompt-content.test.js pins the same rules against the
+   stored bt prompt. What stays here is the measurement, which needs no prompt. */
 test.describe('the rules measurably work', () => {
   test.beforeAll(async () => {
     // The real scorer, not a copy of it. An earlier version of this spec

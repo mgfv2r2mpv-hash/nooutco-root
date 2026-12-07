@@ -42,7 +42,9 @@ async function requestBodyFor(page, { role, search }) {
   await page.evaluate(async () => {
     const sap = window.NOTE_TOOLS.find((t) => t.id === 'sap');
     await window.NotesGate.generateConversation({
-      system: sap.buildSystem(),
+      // sap drafts from the stored prompt (serverPrompt), as engine.jsx systemFor does.
+      promptKind: sap.draftKind,
+      systemSuffix: '',
       messages: [{ role: 'user', content: 'x' }],
       tool: sap.id,
       responseSchema: window.schemaDisabled() ? null : (sap.responseSchema || null),

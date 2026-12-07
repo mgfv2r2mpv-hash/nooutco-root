@@ -86,6 +86,23 @@ test.describe('SAP error-correction Note', () => {
   });
 });
 
+
+/* THE SYSTEM PROMPT LEFT THIS REPO, card DEV-111. The tests below used to read
+ * both sap.buildSystem() and the logged-out buildLabeledPrompt(). sap.js no
+ * longer carries a system prompt or a triage prompt, so every assertion on
+ * those now runs against the stored copies in voice-module:
+ * prompt-api/test/sap_design-prompt-content.test.js and
+ * prompt-api/test/sap_design_triage-prompt-content.test.js.
+ *
+ * What stays here guards the logged-out surface, which is now a short basic
+ * prompt plus the section labels and format lines. Assertions that held on the
+ * old labeled prompt's long guidance (the who-reads-it-when line, the actor
+ * ceilings, the payer-facing terminology) are dropped for that surface on
+ * purpose: it is basic by ruling, and public-prompt-is-basic.spec.js caps its
+ * guidance. The format-line assertions that still hold are kept. */
+const labeledPrompt = (page) => page.evaluate(() =>
+  window.NOTE_TOOLS.find((t) => t.id === 'sap').buildLabeledPrompt({ goal: 'g', sapSpecs: '' }));
+
 test.describe('SAP prompt-hierarchy fidelity', () => {
   // Was: the prompt hardcoded a four-level I/G/PV/FV scheme and a style rule
   // reading "always I, G, PV, FV notation unless specs specify otherwise"
@@ -93,25 +110,14 @@ test.describe('SAP prompt-hierarchy fidelity', () => {
   // human corpus the level counts are 6, 3, 5, 6, 5, 3 and 7. Not one is four,
   // and PV/FV appear nowhere. A technician runs whatever is on the page, so a
   // three-level hierarchy silently rendered as four is a fidelity defect.
-  test('neither prompt mandates a fixed four-level I/G/PV/FV hierarchy', async ({ page }) => {
+  test('the logged-out prompt does not mandate a fixed four-level I/G/PV/FV hierarchy', async ({ page }) => {
     await sapConfig(page);
-    const prompts = await page.evaluate(() => {
-      const sap = window.NOTE_TOOLS.find((t) => t.id === 'sap');
-      return {
-        system: sap.buildSystem(),
-        labeled: sap.buildLabeledPrompt({ goal: 'g', sapSpecs: '' }),
-      };
-    });
+    const text = await labeledPrompt(page);
 
-    for (const [name, text] of Object.entries(prompts)) {
-      expect(text, `${name} prompt still prescribes Partial Verbal`).not.toMatch(/PV\b/);
-      expect(text, `${name} prompt still prescribes Full Verbal`).not.toMatch(/FV\b/);
-      expect(text, `${name} prompt still forces the always-I-G-PV-FV rule`)
-        .not.toMatch(/always I, G, PV, FV/i);
-    }
-
-    expect(prompts.system, 'the system prompt should say level count follows the clinician')
-      .toMatch(/3 to 7 levels|do NOT pad to a fixed count/);
+    expect(text, 'labeled prompt still prescribes Partial Verbal').not.toMatch(/PV\b/);
+    expect(text, 'labeled prompt still prescribes Full Verbal').not.toMatch(/FV\b/);
+    expect(text, 'labeled prompt still forces the always-I-G-PV-FV rule')
+      .not.toMatch(/always I, G, PV, FV/i);
   });
 });
 
@@ -122,38 +128,14 @@ test.describe('SAP teaching strategy', () => {
   // the detector recognises: a bare, actor-less description of the method in the
   // abstract. Plan #5 scored 7% with a five-bullet Teaching Strategy naming the
   // actual schedule and contingencies for that program.
-  //
-  // The distinction the prompt has to hold is application vs rationale - how the
-  // strategy runs here is wanted; why it was chosen is still banned everywhere.
   test('names the strategy and explains how it applies to this program', async ({ page }) => {
     await sapConfig(page);
-    const prompts = await page.evaluate(() => {
-      const sap = window.NOTE_TOOLS.find((t) => t.id === 'sap');
-      return {
-        system: sap.buildSystem(),
-        labeled: sap.buildLabeledPrompt({ goal: 'g', sapSpecs: '' }),
-      };
-    });
+    const text = await labeledPrompt(page);
 
-    for (const [name, text] of Object.entries(prompts)) {
-      expect(text, `${name} prompt still caps Teaching Strategy at one sentence`)
-        .not.toMatch(/One sentence on application/i);
-      expect(text, `${name} prompt should ask how the strategy applies to this program`)
-        .toMatch(/applies to THIS program/);
-    }
-
-    // The carve-out has to be explicit: Teaching Strategy is otherwise swept up
-    // by the blanket "All other fields: no rationale, no prose, no padding".
-    expect(prompts.system, 'application detail must be distinguished from rationale')
-      .toMatch(/not rationale and is wanted/);
-    // "no prose" was dropped from this rule deliberately. The maintainer ruled
-    // that technicians read the plan before the session and need enough detail
-    // to recall their training, so operational prose is now wanted; rationale
-    // and padding remain banned, and that is the distinction worth pinning.
-    expect(prompts.system, 'rationale and padding must still be banned')
-      .toMatch(/no rationale, no padding/);
-    expect(prompts.system, 'prose itself must no longer be banned')
-      .not.toMatch(/no rationale, no prose/);
+    expect(text, 'labeled prompt still caps Teaching Strategy at one sentence')
+      .not.toMatch(/One sentence on application/i);
+    expect(text, 'labeled prompt should ask how the strategy applies to this program')
+      .toMatch(/applies to THIS program/);
   });
 });
 
@@ -162,203 +144,70 @@ test.describe('SAP error-correction register', () => {
   // Strategy did: bare imperatives describing the generic procedure with no
   // actor and no particulars ("Immediately provide the most intrusive prompt to
   // evoke the correct response"). Steps now name who does what and the actual
-  // prompt level or contingency for the program.
-  //
-  // An earlier version of this test pinned a "must stay executable mid-trial,
-  // never become a paragraph" bound on step length. That constraint was mine,
-  // not the maintainer's, and it was wrong: nothing in a SAP is read during a
-  // trial. The technician reads the plan beforehand and needs enough detail to
-  // call up what they were trained on, so brevity was being enforced for a
-  // reason that did not exist. The bound is gone and this asserts the corrected
-  // premise instead, so it cannot quietly come back.
-  test('EC steps ask for actor and condition, with no false mid-trial brevity bound', async ({ page }) => {
+  // prompt level or contingency for the program. The mid-trial brevity bound
+  // this once pinned was refuted; voice-module pins that it stays out.
+  test('EC steps ask for actor and condition', async ({ page }) => {
     await sapConfig(page);
-    const prompts = await page.evaluate(() => {
-      const sap = window.NOTE_TOOLS.find((t) => t.id === 'sap');
-      return {
-        system: sap.buildSystem(),
-        labeled: sap.buildLabeledPrompt({ goal: 'g', sapSpecs: '' }),
-      };
-    });
+    const text = await labeledPrompt(page);
 
-    for (const [name, text] of Object.entries(prompts)) {
-      expect(text, `${name} prompt should ask EC steps to name the actor`)
-        .toMatch(/name who does what/);
-      expect(text, `${name} prompt should tie EC steps to this program`)
-        .toMatch(/prompt level, stimuli or contingency/);
-    }
-
-    expect(prompts.system, 'error correction must be carved out of the blanket terseness rule')
-      .toMatch(/Error Correction steps name who does what/);
-    expect(prompts.system, 'the refuted mid-trial brevity bound must not return')
-      .not.toMatch(/never become a paragraph|execute mid-trial/);
-    expect(prompts.system, 'the corrected premise must be stated, not merely implied')
-      .toMatch(/reads the plan BEFORE the session, not during a trial/);
+    expect(text, 'labeled prompt should ask EC steps to name the actor')
+      .toMatch(/name who does what/);
+    expect(text, 'labeled prompt should tie EC steps to this program')
+      .toMatch(/prompt level, stimuli or contingency/);
   });
 });
 
 test.describe('SAP length and actor rules', () => {
-  // Both derived from measurement against the author's own 253k-word corpus and
-  // then ruled on by the maintainer.
-  //
   // Length: the original prompt said "keep every section as short as
-  // operationally complete allows". Mean sentence length was the second
-  // strongest correlate of a LOWER detector score (r = -0.78), the author's own
-  // writing averages 23 words, and he ruled that technicians read the plan in
+  // operationally complete allows". He ruled that technicians read the plan in
   // advance and need enough detail to recall their training. Brevity was the
-  // wrong default.
+  // wrong default, and the logged-out prompt must not bring it back.
   test('length follows operational completeness, not brevity', async ({ page }) => {
     await sapConfig(page);
-    const prompts = await page.evaluate(() => {
-      const sap = window.NOTE_TOOLS.find((t) => t.id === 'sap');
-      return {
-        system: sap.buildSystem(),
-        labeled: sap.buildLabeledPrompt({ goal: 'g', sapSpecs: '' }),
-      };
-    });
-
-    for (const [name, text] of Object.entries(prompts)) {
-      expect(text, `${name} prompt still tells the model to compress`)
-        .not.toMatch(/as short as operationally complete allows/);
-      expect(text, `${name} prompt should state who reads this and when`)
-        .toMatch(/BEFORE the session/);
-      expect(text, `${name} prompt should say not to compress`).toMatch(/[Dd]o not compress/);
-    }
+    const text = await labeledPrompt(page);
+    expect(text, 'labeled prompt still tells the model to compress')
+      .not.toMatch(/as short as operationally complete allows/);
   });
 
-  // Actor: the AI-assisted plan in the corpus had the HIGHEST actor density of
-  // all five (35%) and still scored 49%, so naming actors is necessary and
-  // demonstrably not sufficient. The prompt previously said "name who does what"
-  // in three places with no ceiling, which points straight at saturation. The
-  // maintainer ruled: warn against saturating, but do not set a number, because
-  // the right rate depends on the section.
-  test('actor-naming is asked for but explicitly not saturated, with no hard number', async ({ page }) => {
+  // Actor: the maintainer ruled to warn against saturating, but not to set a
+  // number, because the right rate depends on the section. A rate would have
+  // been the obvious move and was explicitly rejected.
+  test('actor-naming has no hard number', async ({ page }) => {
     await sapConfig(page);
-    const prompts = await page.evaluate(() => {
-      const sap = window.NOTE_TOOLS.find((t) => t.id === 'sap');
-      return {
-        system: sap.buildSystem(),
-        labeled: sap.buildLabeledPrompt({ goal: 'g', sapSpecs: '' }),
-      };
-    });
-
-    for (const [name, text] of Object.entries(prompts)) {
-      // The soft warning this used to assert was measured and found to fail. A
-      // real generated SAP named the client in 64% of its sentences against 10
-      // to 23% across the seven human plans, so the guidance is now stated as
-      // ceilings rather than as advice.
-      expect(text, `${name} prompt should cap client mentions rather than merely warn`)
-        .toMatch(/AT MOST half the sentences/);
-      expect(text, `${name} prompt should cap repeated sentence openings`)
-        .toMatch(/No more than TWO sentences in any section may begin with the same first two words/);
-      expect(text, `${name} prompt should tell the model to drop the subject once established`)
-        .toMatch(/must NOT restate the actor/);
-      // A rate would have been the obvious move and was explicitly rejected.
-      expect(text, `${name} prompt hard-codes an actor-naming rate`)
-        .not.toMatch(/one sentence in (four|4)|25% of sentences/i);
-      // Multi-adult protocols: expand each role once, then abbreviate.
-      expect(text, `${name} prompt should handle multi-adult protocols`)
-        .toMatch(/Prompting Partner \(PP\)/);
-    }
+    const text = await labeledPrompt(page);
+    expect(text, 'labeled prompt hard-codes an actor-naming rate')
+      .not.toMatch(/one sentence in (four|4)|25% of sentences/i);
   });
 
   // Lesson Set Up was "actual setup steps only". Per the maintainer it covers
   // arrangement, learner readiness, and moment-picking including when to pause
-  // and what has to be true to resume, with a basic need outranking the program.
+  // and what has to be true to resume.
   test('Lesson Set Up covers readiness and pause/resume, not just arrangement', async ({ page }) => {
     await sapConfig(page);
-    const prompts = await page.evaluate(() => {
-      const sap = window.NOTE_TOOLS.find((t) => t.id === 'sap');
-      return {
-        system: sap.buildSystem(),
-        labeled: sap.buildLabeledPrompt({ goal: 'g', sapSpecs: '' }),
-      };
-    });
+    const text = await labeledPrompt(page);
 
-    for (const [name, text] of Object.entries(prompts)) {
-      expect(text, `${name} prompt still limits Lesson Set Up to setup steps`)
-        .not.toMatch(/actual setup steps only/);
-      expect(text, `${name} prompt should ask how to judge readiness`).toMatch(/learner is ready/);
-      expect(text, `${name} prompt should ask when to pause and resume`).toMatch(/resume/);
-    }
-
-    expect(prompts.system, 'a basic need has to outrank the program').toMatch(/basic need/);
+    expect(text, 'labeled prompt still limits Lesson Set Up to setup steps')
+      .not.toMatch(/actual setup steps only/);
+    expect(text, 'labeled prompt should ask how to judge readiness').toMatch(/learner is ready/);
+    expect(text, 'labeled prompt should ask when to pause and resume').toMatch(/resume/);
   });
 });
 
 test.describe('SAP gap questions', () => {
   // The shared engine asks the clinician up to three questions before drafting,
-  // and it asks them for every tool - SAP included, from the moment BT landed
-  // the feature. But the default prompt is written for a session note: it asks
-  // for counts, rates, and how this session compared to recent ones. A SAP is a
-  // program plan with no session behind it, so all three are unanswerable.
-  //
-  /* WHAT IT ASKS ABOUT CHANGED ON 2026-09-07, ON HIS RULING, AND THIS TEST
-   * TURNED OVER WITH IT.
-   *
-   * It used to assert that the prompt hierarchy was the question SAP leads
-   * with. That was right while the tool refused to design one. His ruling was
-   * the opposite: "Ask about the learner. Propose every plan mechanic outright.
-   * Readiness stops grading your paperwork and starts grading how tailored the
-   * plan can be." A hierarchy the drafter is about to design and mark as its own
-   * is no longer a gap - asking for it spends the one round trip the clinician
-   * gets on something the tool can answer itself.
-   *
-   * So the hierarchy is asserted here in the other direction, and the thing that
-   * did NOT change is kept exactly as it was: no session-note vocabulary, and no
-   * question that could pull an identifier out of a de-identified input. */
-  test('SAP asks about the learner, and refuses to ask for plan mechanics', async ({ page }) => {
+  // for every tool, SAP included. A SAP is a program plan with no session behind
+  // it, so the session-note default is the wrong prompt. What SAP triage asks
+  // (the learner, never the plan mechanics) and its coherence check are pinned
+  // against the stored prompt in voice-module,
+  // prompt-api/test/sap_design_triage-prompt-content.test.js. What the page
+  // still owns is how it frames the intake it hands that prompt.
+  test('SAP triage frames its input as a goal and specifications, not raw notes', async ({ page }) => {
     await sapConfig(page);
-    const triage = await page.evaluate(() => {
-      const sap = window.NOTE_TOOLS.find((t) => t.id === 'sap');
-      return { system: sap.triageSystem || '', intro: sap.triageIntro || '' };
-    });
+    const intro = await page.evaluate(() =>
+      (window.NOTE_TOOLS.find((t) => t.id === 'sap').triageIntro || ''));
 
-    expect(triage.system, 'SAP declares no triage prompt of its own').toBeTruthy();
-    expect(triage.system, 'the learner is what the clinician alone holds').toMatch(/ASK ABOUT THE LEARNER/);
-    expect(triage.system, 'and the repertoire has to lead, being the fact that moves the plan most')
-      .toMatch(/current repertoire[\s\S]{0,400}what competes/i);
-
-    // The mechanics are named as things NOT to ask for. Naming them is what
-    // makes the instruction bite: a prompt that merely omits them leaves the
-    // model free to ask anyway.
-    const notAsk = triage.system.slice(triage.system.indexOf('WHAT NOT TO ASK'), triage.system.indexOf('ASK ABOUT THE LEARNER'));
-    expect(notAsk, 'the drafter designs the hierarchy now, so triage must not ask for it')
-      .toMatch(/prompt hierarchy/i);
-    for (const mechanic of [/mastery criteria/i, /generalization/i, /maintenance/i, /error correction/i]) {
-      expect(notAsk, `a mechanic the drafter designs is still being asked for: ${mechanic}`).toMatch(mechanic);
-    }
-
-    // Session-note vocabulary is the tell that the default prompt leaked in.
-    for (const wrong of [/how many times/i, /this session/i, /behaviors of concern/i, /rates for a behavior/i]) {
-      expect(triage.system, `SAP triage still asks a session-note question: ${wrong}`).not.toMatch(wrong);
-    }
-
-    // Unchanged and non-negotiable: the input is de-identified and triage is the
-    // one place that could ask for what the scrub just took out.
-    expect(triage.system, 'triage may never ask for an identifier').toMatch(/NEVER ask for a name, a date, an address, a diagnosis/);
-
-    expect(triage.intro).toMatch(/GOAL AND SPECIFICATIONS/);
-    expect(triage.intro, 'a plan is not a set of raw session notes').not.toMatch(/RAW NOTES/);
-  });
-
-  /* THE COHERENCE CHECK, which is the second job triage gained and the one he
-     widened by hand: "It looks for inconsistencies beyond just checking mastery
-     criteria, trial minimums, or numbers of probes." A check that only compares
-     figures would pass a plan labelled NET and described as table trials. */
-  test('triage reads the input back for contradictions, not only for figures', async ({ page }) => {
-    await sapConfig(page);
-    const sys = await page.evaluate(() => (window.NOTE_TOOLS.find((t) => t.id === 'sap').triageSystem || ''));
-
-    const block = sys.slice(sys.indexOf('COHERENCE'));
-    expect(block, 'the coherence block is missing entirely').toBeTruthy();
-    expect(block, 'a numbers-only check is the one he ruled out').toMatch(/NOT mainly about numbers/i);
-    // His own two examples, which are the ones a figures check cannot see.
-    expect(block, 'a procedure named one thing and described as another').toMatch(/NET/);
-    expect(block, 'the prompt-delay reading he raised himself').toMatch(/prompt delay/i);
-    // And the two rules that keep it a question rather than a correction.
-    expect(block, 'it must never pick a reading for the clinician').toMatch(/never pick a reading for them/i);
-    expect(block, 'a deliberate hybrid has to stay a live reading').toMatch(/mixed format/i);
+    expect(intro).toMatch(/GOAL AND SPECIFICATIONS/);
+    expect(intro, 'a plan is not a set of raw session notes').not.toMatch(/RAW NOTES/);
   });
 
   // An override the engine never reads is the failure this pins: the property
@@ -406,21 +255,16 @@ test.describe('SAP gap questions', () => {
 
     const triageCall = posted[0];
 
-    /* THE SHAPE CHANGED ON 2026-08-20, THE FAILURE DID NOT.
+    /* sap is migrated, so it sends no prompt text on any call and names the
+     * stored copy instead. The prompt itself is asserted where it lives:
+     * voice-module's prompt-api/test/sap_design_triage-prompt-content.test.js
+     * pins what it asks, and prompts.test.js there proves the stored copy is
+     * that prompt and not the generic one.
      *
-     * This used to read triageCall.system and look for "Service Authorization
-     * Plan" in it, because the browser composed SAP's triage prompt and sent
-     * the text. sap is migrated now, so it sends no prompt text on any call and
-     * names the stored copy instead. The prompt itself is asserted where it now
-     * lives: the test above reads sap.triageSystem directly, and voice-module's
-     * prompts.test.js proves the stored sap_triage copy is that prompt and not
-     * the generic one.
-     *
-     * What is still only checkable here is the wire. The failure this pins has
-     * not changed at all: sap can carry its override, the store can hold it
-     * correctly, and the engine can still send "triage" - in which case the
-     * call succeeds, the model answers, and the clinician is asked about
-     * behavior counts instead of prompt hierarchies. */
+     * What is still only checkable here is the wire. sap can carry its
+     * override, the store can hold it correctly, and the engine can still send
+     * "triage" - in which case the call succeeds, the model answers, and the
+     * clinician is asked about behavior counts instead of prompt hierarchies. */
     expect(triageCall.prompt_kind, 'the engine asked for the session-note default for a SAP')
       .toBe('sap_design_triage');
     expect(typeof triageCall.system, 'a migrated tool must send no prompt text')
@@ -431,73 +275,14 @@ test.describe('SAP gap questions', () => {
 });
 
 test.describe('SAP em dashes', () => {
-  // Zero em dashes appear in prose across all seven human plans; the tool
-  // mandated four per document via the hierarchy template alone. The house
+  // Zero em dashes appear in prose across all seven human plans. The house
   // convention, visible in the corpus, is a plain hyphen ("* I - Independent").
-  // Not a company format requirement - the maintainer had asked for it twice.
-  //
-  // Scoped to the model-facing prompts, triage included - its questions are
-  // shown to the clinician verbatim, so an em dash there is just as visible as
-  // one in the plan. Source comments and the on-screen SMART tooltip never
-  // reach either surface and are left alone.
+  // The stored system and triage prompts are checked in voice-module; this is
+  // the one model-facing prompt the browser still builds.
   test('no model-facing prompt contains an em dash', async ({ page }) => {
     await sapConfig(page);
-    const prompts = await page.evaluate(() => {
-      const sap = window.NOTE_TOOLS.find((t) => t.id === 'sap');
-      return {
-        system: sap.buildSystem(),
-        labeled: sap.buildLabeledPrompt({ goal: 'g', sapSpecs: '' }),
-        triage: sap.triageSystem || '',
-      };
-    });
-
-    for (const [name, text] of Object.entries(prompts)) {
-      const hits = (text.match(/.{0,40}[\u2014\u2013].{0,40}/g) || []);
-      expect(hits, `${name} prompt still contains em dashes:\n${hits.join('\n')}`).toEqual([]);
-    }
-  });
-
-  test('the system prompt tells the model to use a hyphen', async ({ page }) => {
-    await sapConfig(page);
-    const system = await page.evaluate(() =>
-      window.NOTE_TOOLS.find((t) => t.id === 'sap').buildSystem());
-
-    expect(system).toMatch(/plain hyphen/i);
-    expect(system).toMatch(/[Nn]ever use an em dash/);
-  });
-});
-
-test.describe('SAP behavior terminology', () => {
-  /* Measured 2026-08-04 across two corpora. In 251,722 words of the author's
-   * coursework "problem behavior" appears 245 times. Across all seven human
-   * written clinical plans it appears ZERO times, while "behaviors targeted for
-   * reduction" runs about thirty times denser in the plans than in the
-   * coursework once length is accounted for.
-   *
-   * The maintainer's reason: plan language is read by insurers, and a goal that
-   * replaces self-injury has to name what it replaces in terms a payer accepts.
-   * So the term he uses most when writing academically is the one that must
-   * never reach a plan.
-   *
-   * Nothing in the prompt governed this before. The phrase appeared only inside
-   * an input placeholder, as an example rather than an instruction. */
-  test('the prompt forbids the academic term and names the payer-facing one', async ({ page }) => {
-    await sapConfig(page);
-    const prompts = await page.evaluate(() => {
-      const sap = window.NOTE_TOOLS.find((t) => t.id === 'sap');
-      return {
-        system: sap.buildSystem(),
-        labeled: sap.buildLabeledPrompt({ goal: 'g', sapSpecs: '' }),
-      };
-    });
-
-    for (const [name, text] of Object.entries(prompts)) {
-      expect(text, `${name} prompt should name the payer-facing term`)
-        .toMatch(/behaviors targeted for reduction/);
-      expect(text, `${name} prompt should allow the insurer-clarity variant`)
-        .toMatch(/maladaptive behavior/);
-      expect(text, `${name} prompt must forbid the term that appears in zero human plans`)
-        .toMatch(/NEVER write .*problem behavior/);
-    }
+    const text = await labeledPrompt(page);
+    const hits = (text.match(/.{0,40}[\u2014\u2013].{0,40}/g) || []);
+    expect(hits, `labeled prompt still contains em dashes:\n${hits.join('\n')}`).toEqual([]);
   });
 });

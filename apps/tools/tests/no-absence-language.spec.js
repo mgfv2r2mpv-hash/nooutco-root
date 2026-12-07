@@ -22,11 +22,14 @@ import { test, expect } from '@playwright/test';
 // reach the technician who can still answer them, which is the whole reason the
 // note can afford to say nothing.
 
-const BT_PAGE = '/notes/bt/index.html';
-const BCBA_PAGE = '/notes/bcba/index.html';
+// WHERE THE RULE IS PINNED NOW. The system prompt left the public files with
+// card DEV-111, so the absence rule itself (NEVER DOCUMENT AN ABSENCE, the words
+// it bans, the zero-rate carve-out, and SAP being left out of it) is pinned in
+// voice-module against the stored prompts, in prompt-api/test/<key>-prompt-content.test.js
+// for bt, sup, assess, parent and sap_design. What stays here is the user turn
+// the browser still builds.
 
-const systemFor = (page, id) =>
-  page.evaluate((toolId) => window.NOTE_TOOLS.find((t) => t.id === toolId).buildSystem(), id);
+const BT_PAGE = '/notes/bt/index.html';
 
 const ready = async (page, path) => {
   await page.goto(path);
@@ -35,11 +38,9 @@ const ready = async (page, path) => {
 
 test.describe('the BT prompt no longer orders a comparison it may not have', () => {
   let user;
-  let system;
 
   test.beforeEach(async ({ page }) => {
     await ready(page, BT_PAGE);
-    system = await systemFor(page, 'bt');
     // A realistic intake that reports a behavior and its response but never
     // compares the session to any other. This is the exact input that produced
     // the reported sentence.
@@ -68,14 +69,6 @@ test.describe('the BT prompt no longer orders a comparison it may not have', () 
     expect(user).toMatch(/never state that the comparison is missing/i);
   });
 
-  test('an unsupported section gets an empty narrative, not an explanation of itself', async () => {
-    expect(system).toMatch(/empty narrative and empty checkboxes, not a sentence explaining what was missing/i);
-    // The old wording invited exactly the sentence that went wrong: "honest"
-    // reads as licence to report the gap when the gap is the only honest thing
-    // left to say.
-    expect(system).not.toMatch(/minimal honest statement/i);
-  });
-
   test('the copy-paste path does not write a nudge into the note either', async ({ page }) => {
     const labeled = await page.evaluate(() =>
       window.NOTE_TOOLS.find((t) => t.id === 'bt').buildLabeledPrompt({ fBehavior: 'x' }));
@@ -84,54 +77,11 @@ test.describe('the BT prompt no longer orders a comparison it may not have', () 
   });
 });
 
-test.describe('the absence rule reaches every session note tool', () => {
-  // register-rules.js is shared, so this is where the rule belongs: the same
-  // defect could surface as "prompt level was not documented" on any of them.
-  const SESSION_TOOLS = ['sup', 'assess', 'parent'];
-
-  test('BT carries it', async ({ page }) => {
-    await ready(page, BT_PAGE);
-    expect(await systemFor(page, 'bt')).toMatch(/NEVER DOCUMENT AN ABSENCE/);
-  });
-
-  for (const id of SESSION_TOOLS) {
-    test(`${id} carries it`, async ({ page }) => {
-      await ready(page, BCBA_PAGE);
-      expect(await systemFor(page, id)).toMatch(/NEVER DOCUMENT AN ABSENCE/);
-    });
-  }
-
-  test('the rule names the words it is banning', async ({ page }) => {
-    await ready(page, BT_PAGE);
-    const system = await systemFor(page, 'bt');
-    for (const phrase of ['not reported', 'not documented', 'not provided', 'not specified']) {
-      expect(system, `the rule should name "${phrase}"`).toContain(phrase);
-    }
-  });
-
-  test('SAP is deliberately left out of it', async ({ page }) => {
-    // A treatment plan is read before a session by someone who needs to know
-    // what has not been assessed yet, so the session-note register does not
-    // apply to it. SAP takes only the constructions block, and that boundary is
-    // load-bearing rather than an oversight.
-    await ready(page, BCBA_PAGE);
-    expect(await systemFor(page, 'sap')).not.toMatch(/NEVER DOCUMENT AN ABSENCE/);
-  });
-});
-
 test.describe('a zero is still an observation', () => {
   // The dangerous over-correction. These tools ask for behavior counts
   // INCLUDING zero, so a rule that bans the word "not" would delete real
-  // clinical content. The rule has to draw the line on what the sentence is
-  // about, and this pins that it does.
-  test('the rule keeps zero-rate reporting explicitly in bounds', async ({ page }) => {
-    await ready(page, BT_PAGE);
-    const system = await systemFor(page, 'bt');
-    expect(system).toMatch(/A zero is an observation and it stays/i);
-    expect(system).toMatch(/No instances of aggression occurred/);
-    expect(system).toMatch(/what the sentence is about, not whether it contains the word not/i);
-  });
-
+  // clinical content. The prompt half of this is pinned in voice-module
+  // (bt-prompt-content.test.js); the intake half stays here.
   test('the intake still asks for a count even when it is zero', async ({ page }) => {
     await ready(page, BT_PAGE);
     const user = await page.evaluate(() =>

@@ -8,9 +8,10 @@ import { createHmac } from 'node:crypto';
  * and he would have cut it. sup caps its four sections at 26 sentences in total,
  * so the model had filled its ceilings against a thin input.
  *
- * The cause was not a missing instruction. sup.js already says "Sparse input →
- * brief honest sentences", and register-rules.js already says a range is a
- * ceiling and never a target. The one line in the whole stack that says DO NOT
+ * The cause was not a missing instruction. The sup prompt already says "Sparse
+ * input → brief honest sentences", and the shared register rules already say a
+ * range is a ceiling and never a target (both in the voice-module prompt store
+ * since card DEV-111). The one line in the whole stack that says DO NOT
  * PAD lived in intake-voice.js behind `thin`, which is `words < 60`. At 264
  * words that gate never opened, so the instruction was absent from the very
  * prompt that padded.

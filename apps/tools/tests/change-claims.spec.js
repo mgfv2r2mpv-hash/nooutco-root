@@ -139,7 +139,7 @@ test.describe('a change note never claims an edit that did not land', () => {
 test.describe('the Assessment "Results of Assessment is empty" hint keys on the field', () => {
   const win = {};
   const ctx = vm.createContext({ window: win, console });
-  for (const f of ['note-tools-util.js', 'register-rules.js', 'tools/assess.js']) {
+  for (const f of ['note-tools-util.js', 'tools/assess.js']) {
     vm.runInContext(readFileSync(join(__dirname, '..', 'notes/bcba', f), 'utf8'), ctx, { filename: f });
   }
   const assess = win.NOTE_TOOLS.find((t) => t.id === 'assess');

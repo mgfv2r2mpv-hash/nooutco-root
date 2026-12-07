@@ -3,18 +3,19 @@ import { test, expect } from '@playwright/test';
 /* KALEB'S BT RULINGS, 2026-10-04, from his marks on six example BT notes
  * (scripts/bench/rulings/bt.md). Each test pins one ruling in the prompt the
  * BT tool sends, so an edit that drops it fails here. The last two pin the one
- * ruling held by code: Consequence Effectiveness is never blank. */
+ * ruling held by code: Consequence Effectiveness is never blank.
+ *
+ * One ruling, the words that fail, lives in the system prompt, which the
+ * public bt.js no longer carries (card DEV-111). It is pinned against the
+ * stored prompt in voice-module, prompt-api/test/bt-prompt-content.test.js. */
 
 async function bt(page) {
   await page.goto('/notes/bt/index.html');
   await page.waitForFunction(() => (window.NOTE_TOOLS || []).some((t) => t.id === 'bt'));
 }
-// Both halves of what the BT tool sends: the section rules live in the user
-// prompt, the terminology in the system prompt.
-const system = (page) => page.evaluate(() => {
-  const t = window.NOTE_TOOLS.find((x) => x.id === 'bt');
-  return t.buildSystem() + '\n' + t.buildUserPrompt({});
-});
+// The section rules live in the user prompt, which the browser still builds.
+const userPrompt = (page) => page.evaluate(() =>
+  window.NOTE_TOOLS.find((x) => x.id === 'bt').buildUserPrompt({}));
 
 test.describe('the BT prompt carries each ruling', () => {
   const RULES = [
@@ -31,13 +32,12 @@ test.describe('the BT prompt carries each ruling', () => {
     ['no aggression occurred', /"No aggression occurred", never "was observed"/],
     ['never reinforcement for the problem behavior', /never reads as reinforcement delivered for the problem behavior/],
     ['numbered BT actions in Concerns', /BT to follow up with BCBA about: 1\./],
-    ['the words that fail', /Never "responded well", "did great", "went well", "did well", "throughout the session"/],
     ['effectiveness always picked', /Always exactly one, never "": the form requires a pick/],
   ];
   for (const [name, re] of RULES) {
     test(name, async ({ page }) => {
       await bt(page);
-      expect(await system(page)).toMatch(re);
+      expect(await userPrompt(page)).toMatch(re);
     });
   }
 });

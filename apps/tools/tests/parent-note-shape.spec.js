@@ -12,10 +12,14 @@ import { spawnSync } from 'node:child_process';
  * missed caregiver prompt, left the technician out of Individuals Present,
  * and filled Behavior Analyst Follow Up with its own questions to the author.
  *
- * This file holds the static half: the prompt carries each ruling, the follow
- * up backstop moves questions to hints and keeps real tasks, and the checker
+ * This file holds the static half: the follow up backstop moves questions to
+ * hints and keeps real tasks, and the checker
  * in scripts/lib/parent-shape-checks.mjs catches every one of those failures
- * on a made-up draft of the same shape while passing a right one.
+ * on a made-up draft of the same shape while passing a right one. That the
+ * prompt carries each ruling is pinned in voice-module, against the stored
+ * prompt, in prompt-api/test/parent-prompt-content.test.js (and the triage
+ * half in triage-prompt-content.test.js), since the public files no longer
+ * carry it (card DEV-111).
  *
  * THE LIVE HALF. The same checker scores a real draft of each case in
  * tests/fixtures/parent-note-shape.json. Kaleb asked for that run to use his
@@ -35,44 +39,6 @@ async function parentTool(page) {
   await page.goto('/notes/bcba/index.html');
   await page.waitForFunction(() => (window.NOTE_TOOLS || []).some((t) => t.id === 'parent'));
 }
-
-test.describe('the parent prompt carries each ruling', () => {
-  const RULES = [
-    ['follow up is a task list', /1 to 3 items, rarely more, that the BCBA could put on a task list/],
-    ['follow up is never a question', /NEVER a question to the author/],
-    ['caregiver response: a missed prompt means option two', /A missed step, a missed or late prompt, prompting the caregiver needed, or any resistance means the second option/],
-    ['progress weighs caregiver goals more', /caregivers' goal progress weighs more than the client's goal progress/],
-    ['a poor client response is a barrier too', /So does a poor client response, such as a client goal with no trial correct/],
-    ['moderate names both sides', /not Minimal, because the caregiver goals carry it, and not Substantial, because a client goal with no trial correct holds it back/],
-    ['every goal named, answers included', /A goal the author adds in an answer to a follow-up question is a goal of this note/],
-    ['no unsupported goal count', /Never state a count of goals/],
-    ['prompt level beside the count', /PROMPT LEVEL GOES WITH THE COUNT/],
-    ['the author\'s a/b notation', /a trials correct at or above the intended prompt level and b trials that were not/],
-    ['technician and client present by default', /Parent\/Caregiver, Client and Technician are present by default/],
-    ['someone who only reported is not present', /someone who reported something, sent a message or asked for a meeting \(a teacher reporting from school, say\) is not present unless the notes say they were there/],
-    ['the present rule never strips a name from the summary', /This governs the checkboxes only\. The summary still names them and what they reported\./],
-  ];
-  for (const [name, re] of RULES) {
-    test(name, async ({ page }) => {
-      await parentTool(page);
-      const system = await page.evaluate(() => window.NOTE_TOOLS.find((t) => t.id === 'parent').buildSystem());
-      expect(system).toMatch(re);
-    });
-  }
-
-  test('the old ready-made feedback phrase is gone, so it cannot be copied in', async ({ page }) => {
-    await parentTool(page);
-    const system = await page.evaluate(() => window.NOTE_TOOLS.find((t) => t.id === 'parent').buildSystem());
-    expect(system).not.toContain('"performance feedback was delivered."');
-    expect(system).toContain('Never add feedback the notes do not report');
-  });
-
-  test('the triage prompt asks about data it cannot read', async ({ page }) => {
-    await parentTool(page);
-    const triage = await page.evaluate(() => window.NoteTriagePrompt.full);
-    expect(triage).toMatch(/Ask about data you cannot read/);
-  });
-});
 
 test.describe('follow up backstop: questions to hints, tasks stay', () => {
   const QUESTIONS = [
