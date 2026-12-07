@@ -659,6 +659,19 @@
     return found;
   }
 
+  /* THE CLIPBOARD'S SHAPE OF A ROLE TAG: [CLIENT] is CLIENT, [CAREGIVER-2] is
+     CAREGIVER2. His ruling on DEV-38 (#220), F-P6 C, 2026-12-07: the tool keeps
+     the brackets he audits by, and Copy drops them, so a double-click in the
+     EHR selects the whole token for a find-and-replace (his #220 example was
+     PROVIDER1, one word). Only the nine tags in ROLES change. [DATE_R1] and
+     [[T101]] are not role tags and keep their shape. */
+  function unbracketRoleTags(text) {
+    if (typeof text !== "string" || !text) return text;
+    var tags = ROLES.map(function (r) { return r.tag; }).join("|");
+    var re = new RegExp("\\[(" + tags + ")(?:-(\\d+))?\\]", "g");
+    return text.replace(re, function (_, tag, n) { return tag + (n || ""); });
+  }
+
   /* ONE ROW PER TOKEN, for the put-back table and for forEhr. Two entries can
      share a token: the name the scrub found and the role word typed for the
      same person. The name wins the pre-fill, because it is the word the
@@ -1332,6 +1345,8 @@
     forEhr: forEhr,
     roleTokenRows: roleTokenRows,
     roleTagsIn: roleTagsIn,
+    // Copy's shape of a role tag: [CLIENT] to CLIENT, clipboard only.
+    unbracketRoleTags: unbracketRoleTags,
     withoutRoleWords: withoutRoleWords,
     persistMap: persistMap,
     installPHIHighlight: installPHIHighlight,

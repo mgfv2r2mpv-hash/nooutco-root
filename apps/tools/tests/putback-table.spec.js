@@ -114,13 +114,19 @@ test.describe('the table', () => {
     expect(await noteText(page)).not.toContain('[CLIENT]');
   });
 
+  /* His ruling on DEV-38, F-P6 C (2026-12-07): the box keeps [CLIENT] and
+     Copy drops the brackets, so the EHR gets CLIENT. */
   test('a blank field keeps the token', async ({ page }) => {
     const bodies = [];
     await captureModelCalls(page, bodies);
+    await captureClipboard(page);
     await openSap(page);
     await generateSap(page);
     await expect(page.getByTestId('put-back-input-[CLIENT]')).toHaveValue('');
     expect(await noteText(page)).toContain('Teaches [CLIENT] to wait');
+    const copied = await copyCard(page, 'purpose');
+    expect(copied).toContain('Teaches CLIENT to wait');
+    expect(copied).not.toContain('[CLIENT]');
   });
 });
 
@@ -219,7 +225,7 @@ test.describe('one note, one set of words (his ruling, 2026-10-02)', () => {
     await expect.poll(() => noteText(page)).toContain('Teaches [CLIENT] to wait');
     expect(await noteText(page)).not.toContain(NAME);
     const copied = await copyCard(page, 'purpose');
-    expect(copied).toContain('[CLIENT]');
+    expect(copied).toContain('Teaches CLIENT to wait');
     expect(copied, 'the last note’s word reached the next note’s copy').not.toContain(NAME);
 
     const sent = JSON.stringify(bodies.slice(before));
