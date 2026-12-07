@@ -707,13 +707,19 @@ test.describe('putting the clinician’s own words back on the way to the EHR', 
     await expect(field).toHaveAttribute('placeholder', 'Jacob');
   });
 
-  test('with the field blank the clipboard is exactly what is on the page', async ({ page }) => {
+  /* His ruling on DEV-38 (#220), F-P6 C, 2026-12-07: the page keeps [CLIENT]
+     and Copy drops the brackets, so a blank field reaches the EHR as CLIENT.
+     The two brackets are the only difference between the page and the copy. */
+  test('with the field blank the clipboard is what is on the page, less the brackets', async ({ page }) => {
     await draft(page);
+    const onPage = await page.locator('textarea[data-section-id="lessonProgressNarrative"]').inputValue();
+    expect(onPage, 'the page lost the brackets it is audited by').toMatch(/\[CLIENT(?:-\d+)?\]/);
     await stubClipboard(page);
     await copyTokenSection(page);
 
     const copied = await copiedText(page);
-    expect(copied).toMatch(/\[CLIENT(?:-\d+)?\]/);
+    expect(copied).toBe(onPage.replace(/\[(CLIENT|CAREGIVER|SIBLING|PEER|BT|BCBA|TEACHER|SPECIALIST|STAFF)(?:-(\d+))?\]/g, '$1$2'));
+    expect(copied).not.toMatch(/\[CLIENT(?:-\d+)?\]/);
     expect(copied).not.toContain('Jacob');
   });
 
