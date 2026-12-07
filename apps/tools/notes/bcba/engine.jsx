@@ -2030,7 +2030,9 @@ function App() {
    *   - The table lists every role token this note carries: a name the scrub
    *     took, a role word he typed, or a tag the model wrote. A blank field
    *     keeps the token. The field's placeholder is the word that was taken.
-   *   - Copy takes exactly what is drawn, so the box equals the clipboard.
+   *   - Copy takes what is drawn, less two brackets: a role token left blank
+   *     reaches the clipboard as CLIENT, not [CLIENT] (his ruling on DEV-38,
+   *     F-P6 C, 2026-12-07). See forClipboard below.
    *   - NotesGate.setOutboundWords is the second lock: the three model doors
    *     take each word back to its token even if something here missed it.
    *
@@ -2103,8 +2105,12 @@ function App() {
     return rows;
   }, [S.scrubMap, S.output]);
 
-  // Copy takes what is drawn, so the box and the clipboard agree.
-  const forEhr = hydrate;
+  /* Copy takes what is drawn and drops the brackets of a role token, so a
+     blank [CLIENT] reaches the EHR as CLIENT and [CAREGIVER-2] as CAREGIVER2.
+     His ruling on DEV-38 (#220), F-P6 C, 2026-12-07: "C and I will accept any
+     lingering pain of it." The box keeps the brackets he audits by; the two
+     brackets are the only difference between the box and the clipboard. */
+  const forClipboard = (text) => NotesScrub.unbracketRoleTags(hydrate(text));
 
   /* THE READER'S COPY OF A SECTION IS NOT THE MODEL'S COPY.
    *
@@ -2131,7 +2137,7 @@ function App() {
   };
 
   const handleCopy = (id, text) => {
-    navigator.clipboard.writeText(forEhr(text));
+    navigator.clipboard.writeText(forClipboard(text));
     setCopied(id);
     setTimeout(() => setCopied(null), 1800);
     /* Marked against the STATE's text, never the rehydrated one. The mark is a
@@ -5648,7 +5654,7 @@ function App() {
 
   const handleCopyAll = () => {
     if (!S.output) return;
-    navigator.clipboard.writeText(forEhr(copyBlocks(tool, S.output, S.values).join("\n\n")));
+    navigator.clipboard.writeText(forClipboard(copyBlocks(tool, S.output, S.values).join("\n\n")));
     /* Every section went over, whatever shape the blocks were grouped into. A
        tool with copyGroups hands the EHR four blocks built from thirteen cards,
        and all thirteen are now in the EHR, so all thirteen get a mark. */
@@ -5991,7 +5997,7 @@ function App() {
     const pending = pendingChangeFor(id);
     if (pending) return renderPendingChange(pending);
     const rawBox = { width: "100%", padding: "11px 12px", borderRadius: 7, border: "1px solid #c0d4a8", fontSize: 14, color: "#2d3a1f", lineHeight: 1.65, resize: "vertical", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" };
-    const shown = forEhr(sectionBody(sec, S.output, S.values));
+    const shown = hydrate(sectionBody(sec, S.output, S.values));
     if (sec.kind !== "narrative") {
       return (
         <textarea
@@ -6694,7 +6700,7 @@ function App() {
                     <p style={{ fontSize: 11.5, color: "#7a9460", margin: "8px 0 0", lineHeight: 1.5 }}>
                       Shown in the note and in copies.<br />
                       Sent to NoMe as tokens.<br />
-                      A blank field keeps the token.<br />
+                      A blank field keeps the token. Copy drops its brackets.<br />
                       Cleared on each new note.
                     </p>
                   </div>
