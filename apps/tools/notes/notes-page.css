@@ -332,6 +332,27 @@ body {
   background: #374528; color: #fff; font-weight: 600; font-size: 13px; cursor: pointer;
 }
 .expert-send:disabled { opacity: .6; cursor: not-allowed; }
+/* The particulars check (DEV-3): the count of what went back into the draft,
+   and one row per particular it could not place. Green, like the restored
+   text it reports on. */
+.particulars {
+  border: 1.5px solid #cfe0bd;
+  background: #f7fbf3;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 4px 0 10px;
+}
+.particulars-count { margin: 0 0 6px; font-size: 12.5px; color: #374528; }
+.particulars-head {
+  margin: 6px 0 6px; font-size: 11px; letter-spacing: .07em; text-transform: uppercase;
+  color: #7a9460; font-weight: 700;
+}
+.particulars-row {
+  display: block; width: 100%; text-align: left; margin: 0 0 6px; padding: 6px 9px;
+  font: inherit; font-size: 13px; line-height: 1.45; color: #374528;
+  background: #fff; border: 1.5px solid #cfe0bd; border-radius: 8px; cursor: pointer;
+}
+.particulars-row:disabled { opacity: .6; cursor: not-allowed; }
 .routing-ask-q strong { color: #5a4408; }
 /* The wording itself, so the choice is made on what it says rather than on the
    name of a section. Bounded, because a long narrative would push the buttons

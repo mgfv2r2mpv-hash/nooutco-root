@@ -2387,7 +2387,97 @@ function App() {
     const names = reductionGoalNames();
     return window.GoalOrder.sortRows(rows, goalOrderRef.current, (r) => goalCategoryOf(r, names));
   };
-  const finalize = (parsed, normalizer) => {
+  /* THE PARTICULARS CHECK (DEV-3, particulars.js), and the only caller that
+     asks for it is the first draft. A revision can drop a number on purpose
+     ("take out the 8 of 10"), and putting it back would undo the writer.
+
+     It runs FIRST, on the model's draft and the scrubbed intake, before the
+     restore below: draftIntakeRef holds tokens, so the two are compared token
+     to token, and a token inside a restored quote then restores like any
+     other. It only inserts. With particulars.js missing, or on a tool that
+     takes no kinds (sap), the draft is unchanged.
+
+     The before text for the green marks (his D1 b) is the same draft taken
+     through the same passes without the insertions, so the marks show the
+     insertions and nothing else. */
+  const PARTICULAR_WHY = "From your notes";
+  const particularCounts = (found) => {
+    const zero = { restored: 0, unplaced: 0, number: 0, duration: 0, quote: 0, promptCode: 0, time: 0 };
+    const counts = (found && found.counts) || {};
+    const out = {};
+    Object.keys(zero).forEach((k) => { out[k] = Number(counts[k]) || 0; });
+    return out;
+  };
+  // The panel's rows, shown with the scrub's restorable words put back, since
+  // the writer reads them. A click sends the row through the scrub gate again.
+  const particularRows = (found) => {
+    if (!found) return null;
+    const map = scrubMapRef.current || [];
+    return {
+      restored: found.restored.length,
+      unplaced: found.unplaced.map((u, i) => ({ key: "p" + i, kind: u.kind, text: NotesScrub.restoreOutput(u.text, map) })),
+    };
+  };
+  /* The first draft's marks: the corrections pass and the restored
+     particulars, in one NoteCorrections.build call (his D1 b). The before text
+     is the draft without the insertions; a section the pass did not touch
+     still goes in, with the restored text as its after text. Each insertion
+     carries the reason "From your notes", matched by its quote ahead of the
+     pass's own reasons. */
+  const draftMarks = (finalDraft, pass) => {
+    if (!window.NoteCorrections) return null;
+    const restored = (finalDraft.particulars && finalDraft.particulars.restored) || [];
+    const passList = pass && Array.isArray(pass.corrections) ? pass.corrections : [];
+    if (!restored.length && !passList.length) return null;
+    const beforeOut = finalDraft.beforeParticulars || finalDraft.output;
+    const before = {};
+    tool.formSections
+      .filter((sec) => sec.kind === "narrative" && sec.key)
+      .forEach((sec) => {
+        const text = String(beforeOut[sec.key] || "");
+        if (text.trim()) before[sec.key] = text;
+      });
+    const map = scrubMapRef.current || [];
+    const reasons = {};
+    restored.forEach((r) => {
+      const quote = NotesScrub.restoreOutput(r.insert, map);
+      const list = reasons[r.section] || [];
+      reasons[r.section] = list.some((q) => q.quote === quote) ? list : list.concat([{ quote, why: PARTICULAR_WHY }]);
+    });
+    const list = passList.map((c) => (c && reasons[c.section]
+      ? { ...c, reasons: reasons[c.section].concat(Array.isArray(c.reasons) ? c.reasons : []) }
+      : c));
+    Object.keys(reasons).forEach((section) => {
+      if (passList.some((c) => c && c.section === section)) return;
+      list.push({ section, text: String(finalDraft.output[section] || ""), why: PARTICULAR_WHY, reasons: reasons[section] });
+    });
+    return NoteCorrections.build({ before, corrections: list });
+  };
+  const particularKeys = (kind) =>
+    tool.formSections.filter((s) => s.key && s.kind === kind).map((s) => s.key);
+  const findParticulars = (parsed) => {
+    const kinds = Array.isArray(tool.particularKinds) ? tool.particularKinds : [];
+    if (!kinds.length) return null;
+    const none = { output: parsed, restored: [], unplaced: [], counts: null };
+    if (!window.NoteParticulars || !parsed || typeof parsed !== "object") return none;
+    try {
+      return window.NoteParticulars.restore(parsed, draftIntakeRef.current, {
+        kinds,
+        sections: narrativeIds(),
+        keptKeys: particularKeys("table"),
+        skipPromptDurations: !!tool.particularSkipPromptDurations,
+      });
+    } catch (e) {
+      return none;
+    }
+  };
+  const finalize = (parsed, normalizer, opts = {}) => {
+    const found = opts.particulars ? findParticulars(parsed) : null;
+    if (!found || !found.restored.length) return { ...finalizeCore(parsed, normalizer), particulars: found };
+    const base = finalizeCore(parsed, normalizer);
+    return { ...finalizeCore(found.output, normalizer), particulars: found, beforeParticulars: base.output };
+  };
+  const finalizeCore = (parsed, normalizer) => {
     /* RESTORE FIRST, before normalising and before the absence strip reads a
        word of it. A word with no evidence of being a person went out as an
        opaque token, and this is where it comes back. Doing it here rather than
@@ -3454,7 +3544,7 @@ function App() {
      intake and confirmations go with it, so a confirmed name on the last note
      never stands on the next one. */
   const forgetNote = () => {
-    patchS({ output: null, proposal: null, conversation: [], questions: null, readiness: null, pendingValues: null, expert: null, corrections: null, markState: {}, askQueue: {}, heldOut: [], nomeText: null, draftIntake: null, goalConfirmed: {}, goalPicker: null });
+    patchS({ output: null, proposal: null, conversation: [], questions: null, readiness: null, pendingValues: null, expert: null, corrections: null, markState: {}, askQueue: {}, heldOut: [], nomeText: null, draftIntake: null, goalConfirmed: {}, goalPicker: null, particulars: null });
     /* Again here, because the follow-up questions sit between Generate and this
        call with the last note still on screen, and a word typed into its table
        in that gap would otherwise be drawn into this new note. */
@@ -3637,7 +3727,7 @@ function App() {
             : [];
         } catch (e) { return []; }
       })();
-      const finalDraft = finalize(r.parsed);
+      const finalDraft = finalize(r.parsed, undefined, { particulars: true });
 
       /* THE CORRECTIONS PASS, before the technician ever reads the draft.
        *
@@ -3652,6 +3742,7 @@ function App() {
        * standing with no marks, which is what shipped before this existed. */
       let corrected = finalDraft.output;
       let marks = null;
+      let pass = null;
       if (correctionsEnabled(tool.id) && window.NotesGate && NotesGate.correctionsPass) {
         try {
           const draftSections = tool.formSections
@@ -3660,36 +3751,35 @@ function App() {
             .filter((d) => d.text.trim());
           passIntakeRef.current = intakeBody(scrubbedValues) +
             (extra && extra.trim() ? "\n\n[ANSWERED FOLLOW-UP QUESTIONS]\n" + extra.trim() : "");
-          const pass = draftSections.length
+          pass = draftSections.length
             ? await correctionsRound({
                 tool: tool.id,
                 intake: passIntakeRef.current,
                 draft: draftSections,
               })
             : null;
-          const before = {};
-          draftSections.forEach((d) => { before[d.id] = d.text; });
-          const built = pass && window.NoteCorrections
-            ? NoteCorrections.build({ before, corrections: pass.corrections })
-            : null;
-          if (built && built.count) {
-            marks = built;
-            corrected = { ...finalDraft.output, ...NoteCorrections.outputFor(built.sections, {}) };
-          }
-          // Counts and enums only. Never a word of a correction, and never a
-          // word of the note it corrected.
-          if (pass) {
-            audit("corrections_pass", {
-              sections: (pass.corrections || []).length,
-              marks: built ? built.count : 0,
-              dropped: pass.dropped || 0,
-              inTokens: (pass.usage && pass.usage.input_tokens) || 0,
-              cachedTokens: (pass.usage && pass.usage.cache_read_input_tokens) || 0,
-              outTokens: (pass.usage && pass.usage.output_tokens) || 0,
-            });
-          }
-        } catch (e) { /* keep the draft as it was written */ }
+        } catch (e) { pass = null; }
       }
+      try {
+        const built = draftMarks(finalDraft, pass);
+        if (built && built.count) {
+          marks = built;
+          corrected = { ...finalDraft.output, ...NoteCorrections.outputFor(built.sections, {}) };
+        }
+        // Counts and enums only. Never a word of a correction, and never a
+        // word of the note it corrected. `marks` stays the pass's own: a
+        // restored particular is counted by the particulars event below.
+        if (pass) {
+          audit("corrections_pass", {
+            sections: (pass.corrections || []).length,
+            marks: built ? built.marks.filter((m) => m.why !== PARTICULAR_WHY).length : 0,
+            dropped: pass.dropped || 0,
+            inTokens: (pass.usage && pass.usage.input_tokens) || 0,
+            cachedTokens: (pass.usage && pass.usage.cache_read_input_tokens) || 0,
+            outTokens: (pass.usage && pass.usage.output_tokens) || 0,
+          });
+        }
+      } catch (e) { /* keep the draft as it was written */ }
 
       patchS({
         output: corrected,
@@ -3704,6 +3794,7 @@ function App() {
         askQueue: {},
         heldOut: [],
         goalPicker: buildGoalPicker(intakeBody(scrubbedValues)),
+        particulars: particularRows(finalDraft.particulars),
         // Read off the draft rather than off `corrected`: the corrections pass
         // rewrites prose and never touches these, and reading the post-pass
         // copy would make a tool that has no design channel clear one it never
@@ -3784,6 +3875,11 @@ function App() {
          says the model found nothing to raise, which is different from the
          tool never having asked. */
       audit("note_hints", hintCodeCounts(finalDraft.output && finalDraft.output.hints));
+      /* The particulars check (DEV-3): how many the first draft lost, by kind,
+         and how many went back in or to the panel. Its own event, counts only,
+         and zeros when particulars.js is missing. Not sent for a tool that
+         takes no kinds (sap), which never ran it. */
+      if (finalDraft.particulars) audit("particulars", particularCounts(finalDraft.particulars));
       // Its own event, not merged into note_generated: the metric sanitiser
       // caps a payload at 12 numeric keys and silently drops the overflow, so
       // sharing a budget would quietly lose whichever signals sorted last.
@@ -4966,6 +5062,22 @@ function App() {
       return { expertSent: done };
     });
     await sendRevision(instruction, null, { scrubbed: true });
+  };
+
+  /* A particular the check could not place (DEV-3), one click, one turn. The
+     row shows the writer's words, so the instruction goes through
+     sendRevision's scrub gate like anything typed, and leaves as tokens. The
+     row goes once it is sent: a second click would send the same turn twice. */
+  const placeParticular = async (row) => {
+    if (loading || S.proposal || !row) return;
+    const shown = String(row.text || "");
+    const quoted = /^["\u201c]/.test(shown) ? shown : '"' + shown + '"';
+    const instruction = "Place " + quoted + " from my notes where it belongs.";
+    patchS((st) => (st.particulars
+      ? { particulars: { ...st.particulars, unplaced: st.particulars.unplaced.filter((r) => r.key !== row.key) } }
+      : {}));
+    pushThread("user", "answer", instruction);
+    await sendRevision(instruction, null);
   };
 
   // One entry point for the panel's Send button: it either answers the pending
@@ -6404,6 +6516,10 @@ function App() {
         expertAnswers={S.expertAnswers}
         onExpertAnswer={answerExpert}
         onSendExpertAnswers={sendExpertAnswers}
+        /* The particulars check (DEV-3): the count line and one row per
+           particular it could not place. */
+        particulars={S.particulars}
+        onPlaceParticular={placeParticular}
         claimAnswers={S.claimAnswers}
         onClaimAnswer={claimAnswerable ? answerFunctionClaim : null}
         onSendAsks={sendAsks}

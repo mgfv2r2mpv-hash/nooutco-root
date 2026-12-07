@@ -104,7 +104,44 @@
 
     if (tail) ops.push({ type: "same", text: b.slice(b.length - tail).join("") });
 
-    return coalesce(ops);
+    return coalesce(splitAtEndMark(coalesce(ops)));
+  }
+
+  /* AN INSERTION JUST BEFORE A WORD'S FULL STOP IS AN INSERTION.
+     Words are split on whitespace, so "procedures." is one token, and adding
+     " (3 s time delay)" between the word and its full stop turns it into a
+     deletion of "procedures." beside an addition of "procedures (3 s time
+     delay)." Drawn that way, the writer sees their own word struck through
+     and re-added. The particulars check (particulars.js) inserts exactly
+     there, and its insertions are drawn as additions (his D1 b, 7 Dec), so
+     the pair is split back into what happened: the word unchanged, the
+     insertion added, the end mark unchanged.
+
+     Narrow on purpose: only when the new text starts with the old word, then
+     whitespace, and ends with the old word's own trailing punctuation. */
+  function splitAtEndMark(ops) {
+    const out = [];
+    for (let i = 0; i < ops.length; i++) {
+      const del = ops[i], ins = ops[i + 1];
+      const split = del && ins && del.type === "del" && ins.type === "ins" ? endMarkSplit(del.text, ins.text) : null;
+      if (!split) { out.push(del); continue; }
+      out.push({ type: "same", text: split[0] }, { type: "ins", text: split[1] }, { type: "same", text: split[2] });
+      i++;
+    }
+    return out;
+  }
+
+  function endMarkSplit(was, now) {
+    const mark = (was.match(/[.,;:!?]+$/) || [""])[0];
+    const word = was.slice(0, was.length - mark.length);
+    if (!mark || !word || /\s/.test(was)) return null;
+    // The new side can carry the whitespace that follows its sentence.
+    const trail = (now.match(/\s*$/) || [""])[0];
+    const body = now.slice(0, now.length - trail.length);
+    if (body.length <= was.length || body.indexOf(word) !== 0 || !body.endsWith(mark)) return null;
+    const middle = body.slice(word.length, body.length - mark.length);
+    if (!/^\s/.test(middle)) return null;
+    return [word, middle, mark + trail];
   }
 
   // True when the two texts differ in anything but whitespace. Used to decide
@@ -259,6 +296,17 @@
     return p;
   }
 
+  /* A sentence whose every word is still there, in order, with words added
+     among them, is that sentence with an insertion. The overlap test above
+     measures against the longer side, so a short sentence that gained a long
+     parenthetical (the particulars check, his D1 b) read as unrelated and was
+     drawn struck through and re-added whole. */
+  function onlyAdds(before, after) {
+    const ops = words(before, after);
+    return ops.some(function (op) { return op.type === "same" && /\S/.test(op.text); }) &&
+      !ops.some(function (op) { return op.type === "del"; });
+  }
+
   function sections(before, after) {
     const out = {};
     const dels = [];
@@ -317,7 +365,7 @@
         }
         const cur = ops[n], next = ops[n + 1];
         if (cur && next && cur.type === "del" && next.type === "ins" &&
-            overlap(cur.text, next.text) >= REWRITE_OVERLAP) {
+            (overlap(cur.text, next.text) >= REWRITE_OVERLAP || onlyAdds(cur.text, next.text))) {
           words(cur.text, next.text).forEach(function (op) { merged.push(op); });
           n++;
           continue;
