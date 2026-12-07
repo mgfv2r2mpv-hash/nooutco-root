@@ -6,7 +6,9 @@ import vm from 'node:vm';
 /* CARD assess-note-accuracy, from Kaleb's Assessment bench run, 2026-10-10.
  *
  * The prompt rules are pinned in the user prompt the browser sends (the served
- * system prompt is pinned by hash in voice-module and is not touched). The
+ * system prompt is pinned in voice-module, and
+ * prompt-api/test/assess-prompt-content.test.js holds that it never carries
+ * these user-turn rules). The
  * checks in assess-checks.js and assess-counts.js are pinned on the bench's
  * own intakes (scripts/bench/cases/assess.json): each bad draft below is the
  * error he saw, and each corrected draft must raise no hint. Every check only
@@ -20,7 +22,7 @@ const INTAKE = Object.fromEntries(CASES.map((c) => [c.id, c.fields['Summary Note
 function load({ withChecks = true, log = console } = {}) {
   const win = {};
   const ctx = vm.createContext({ window: win, console: log });
-  const files = ['note-tools-util.js', 'register-rules.js']
+  const files = ['note-tools-util.js']
     .concat(withChecks ? ['tools/assess-counts.js', 'tools/assess-checks.js'] : [], ['tools/assess.js']);
   for (const f of files) {
     vm.runInContext(readFileSync(join(ROOT, f), 'utf8'), ctx, { filename: f });
@@ -130,10 +132,6 @@ test.describe('the Assessment prompt carries the nothing-added rules', () => {
 
   test('no em dash reaches the prompt', () => {
     expect(prompt).not.toMatch(/\u2014/);
-  });
-
-  test('the served system prompt is untouched, so voice-module parity holds', () => {
-    expect(assess.buildSystem()).not.toMatch(/NOTHING ADDED/);
   });
 });
 

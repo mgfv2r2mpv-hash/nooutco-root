@@ -127,7 +127,7 @@ test.describe('the whole-note section, and the fabrication-proofing that stays',
 
 test.describe('the schema carries the meaning, because BT\'s prompt cannot', () => {
   // BT's system prompt is composed inside the Worker from the prompt store, so
-  // wording added to HINTS_BLOCK never reaches the served call. The schema IS
+  // no wording in the public file reaches the served call. The schema IS
   // sent from the browser for every tool, which is why rank and kind are
   // explained in description fields rather than in prose.
   test('bt requires rank and kind, and allows the whole-note section', async ({ page }) => {

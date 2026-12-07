@@ -213,9 +213,10 @@
 
      These ride in the user prompt, which the browser sends, rather than in
      the system prompt: that is served from the voice-module prompt store, so a
-     change there ships with a voice-module deploy, not with this file. Where a rule here and the
-     section specification differ, this block says it wins. The parts that can
-     be checked exactly are checked in normalizeOutput below. */
+     change there ships with a voice-module deploy, not with this file. Where
+     a rule here and the section specification differ, this block says it
+     wins. The parts that can be checked exactly are checked in normalizeOutput
+     below. */
   var FIDELITY_RULES = [
     "",
     "ONLY WHAT THE BCBA WROTE. These rules override the section specifications where they differ:",

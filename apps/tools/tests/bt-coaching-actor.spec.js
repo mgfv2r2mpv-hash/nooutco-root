@@ -18,7 +18,7 @@ const ROOT = join(__dirname, '..', 'notes/bcba');
 function load({ withChecks = true, log = console } = {}) {
   const win = {};
   const ctx = vm.createContext({ window: win, console: log });
-  const files = ['note-tools-util.js', 'register-rules.js']
+  const files = ['note-tools-util.js']
     .concat(withChecks ? ['tools/bt-checks.js'] : [], ['tools/bt.js']);
   for (const f of files) {
     vm.runInContext(readFileSync(join(ROOT, f), 'utf8'), ctx, { filename: f });
@@ -78,11 +78,9 @@ test.describe('the BT prompt carries the who-did-what rules', () => {
     expect(prompt).not.toMatch(/\u2014/);
   });
 
-  test('the served system prompt is untouched, so voice-module parity holds', () => {
-    // These rules ride in the user prompt on purpose. If they ever move into
-    // SYSTEM_CORE, the stored copy has to be re-extracted in the same change.
-    expect(bt.buildSystem()).not.toMatch(/WHO DID WHAT, IN THE NOTES' OWN WORDS/);
-  });
+  // These rules ride in the user prompt on purpose. That they stay out of the
+  // stored system prompt is pinned in voice-module,
+  // prompt-api/test/bt-prompt-content.test.js (card DEV-111).
 });
 
 test.describe("Kaleb's coaching case, after the checks", () => {

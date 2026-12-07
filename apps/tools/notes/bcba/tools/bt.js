@@ -447,8 +447,8 @@
 
      These sit in the user prompt, which the browser sends, rather than in
      the system prompt: that is served from the voice-module prompt store, so a
-     change there ships with a voice-module deploy, not with this file. The checks that can be made exactly live in
-     bt-checks.js. */
+     change there ships with a voice-module deploy, not with this file. The
+     checks that can be made exactly live in bt-checks.js. */
   var FIDELITY_RULES = [
     "",
     "WHO DID WHAT, IN THE NOTES' OWN WORDS:",

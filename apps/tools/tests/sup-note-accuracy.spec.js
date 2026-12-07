@@ -6,8 +6,9 @@ import vm from 'node:vm';
 /* CARD sup-note-accuracy, from Kaleb's Supervision bench run, 2026-10-09.
  *
  * The prompt rules are pinned in the user prompt the browser sends (the served
- * system prompt is pinned by hash in sup-prompt-rules.spec.js and is not
- * touched). The checks in sup-checks.js are pinned on the bench's own cases.
+ * system prompt lives in the voice-module store and is pinned there, by hash
+ * and by phrase, in prompt-api/test/sup-prompt-content.test.js, which also
+ * holds that it never carries these user-turn rules). The checks in sup-checks.js are pinned on the bench's own cases.
  * Everything runs the real files in a bare vm: no server, no model call. */
 
 const ROOT = join(__dirname, '..', 'notes/bcba');
@@ -15,7 +16,7 @@ const ROOT = join(__dirname, '..', 'notes/bcba');
 function load({ withChecks = true, log = console } = {}) {
   const win = {};
   const ctx = vm.createContext({ window: win, console: log });
-  const files = ['note-tools-util.js', 'register-rules.js']
+  const files = ['note-tools-util.js']
     .concat(withChecks ? ['tools/sup-checks.js'] : [], ['tools/sup.js']);
   for (const f of files) {
     vm.runInContext(readFileSync(join(ROOT, f), 'utf8'), ctx, { filename: f });
@@ -66,10 +67,6 @@ test.describe('the Supervision prompt carries the only-what-the-BCBA-wrote rules
 
   test('no em dash reaches the prompt', () => {
     expect(prompt).not.toMatch(/\u2014/);
-  });
-
-  test('the served system prompt is untouched, so voice-module parity holds', () => {
-    expect(sup.buildSystem()).not.toMatch(/ONLY WHAT THE BCBA WROTE/);
   });
 });
 

@@ -39,7 +39,6 @@ function loadTool(toolId) {
   const ctx = createContext({ window: win, console });
   win.NOTE_TOOLS = [];
   for (const f of [
-    'notes/bcba/register-rules.js',
     'notes/bcba/note-tools-util.js',
     `notes/bcba/tools/${toolId}.js`,
   ]) {

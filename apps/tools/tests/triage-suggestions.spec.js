@@ -21,9 +21,11 @@ import { refusedKeywords } from './helpers/schema.js';
  * Choosing one is only safe because of the traceability rule in the prompt. A
  * suggestion rephrases what the technician already wrote and never supplies a
  * fact they did not report, so choosing one re-surfaces their observation
- * rather than the model's guess. Two tests below hold that rule in the prompt
- * text, because nothing downstream can tell an invented sentence from a
- * rephrased one.
+ * rather than the model's guess. The prompt text lives in the voice-module
+ * prompt store now (card DEV-111), so the tests that hold that rule, and bt's
+ * own gap list, are in voice-module prompt-api/test/triage-prompt-content.test.js
+ * and bt_triage-prompt-content.test.js, because nothing downstream can tell
+ * an invented sentence from a rephrased one.
  */
 
 function tokenFor(tools = ['bt']) {
@@ -144,53 +146,6 @@ const declineByOwnWords = async (page, qi) => {
   await own.fill('');
   await own.press('Enter');
 };
-
-/* ── The prompt, which is the only place the safety rule can live ────────── */
-
-test.describe('the prompt that produces them', () => {
-  test('every triage prompt carries the suggestion contract, whichever tool runs it', async ({ page }) => {
-    await page.goto('/notes/bt/');
-    const t = await page.evaluate(() => window.NoteTriagePrompt);
-    expect(t.suggestions, 'triage-prompt.js no longer exports the suggestions block').toBeTruthy();
-    // Composed into the shared prompt the store publishes, not merely defined.
-    expect(t.full).toContain(t.suggestions);
-    // And named in the closing shape line, so the prompt and the schema agree
-    // about the object being asked for.
-    expect(t.readiness).toContain('"suggestions"');
-  });
-
-  test('a suggestion may only rephrase what the clinician already wrote', async ({ page }) => {
-    await page.goto('/notes/bt/');
-    const block = await page.evaluate(() => window.NoteTriagePrompt.suggestions);
-    // This is the rule that makes accept-by-default safe, and it is enforceable
-    // nowhere else. If it leaves the prompt, a technician who reads nothing
-    // ships a sentence about a session that did not happen.
-    expect(block).toMatch(/traceable to something the clinician already wrote/i);
-    expect(block).toMatch(/NEVER supply a fact they did not report/i);
-    expect(block, 'the cap has to be stated as well as enforced').toMatch(/at most two/i);
-  });
-
-  test('bt asks about the gaps a supervisor reads for, and not about the counts', async ({ page }) => {
-    await page.goto('/notes/bt/');
-    const bt = await page.evaluate(() => (window.NOTE_TOOLS.find((t) => t.id === 'bt') || {}).triageSystem);
-    expect(bt, 'bt.js no longer registers a triage prompt of its own').toBeTruthy();
-    // The gap that made this tool's own generator argue with the handout: the
-    // EHR collects the numbers, so asking for them again spends the one moment
-    // the session is still in the technician's head on data they did not have
-    // to supply.
-    expect(bt).toMatch(/Never ask for a number the data collection already holds/i);
-    // Direction, not a prompt type or a count: the EHR holds the trial data.
-    expect(bt).toMatch(/A PROGRAM WITH NO DIRECTION/);
-    expect(bt).toMatch(/FEWER THAN TWO ANTECEDENT STRATEGIES/);
-    expect(bt).toMatch(/A STRATEGY THAT DID NOT WORK, WITH NOTHING AFTER IT/);
-    expect(bt).toMatch(/A BEHAVIOR WITH NO COMPARISON, OR A COMPARISON WITH NO RESPONSE/);
-    expect(bt).toMatch(/SOMETHING THAT HELPED AND IS NOT IN THE PROTOCOL/);
-    // The half he added on top of the round-6 proposal: a comparison on its own
-    // is not the answer. "They should ideally say what they did in response to
-    // the change from last week."
-    expect(bt).toMatch(/ask what they did about it/i);
-  });
-});
 
 /* ── The schema, which is what the model is actually held to ─────────────── */
 

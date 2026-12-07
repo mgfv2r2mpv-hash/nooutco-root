@@ -313,55 +313,8 @@ test.describe('the follow-up sentence when there is nothing for the BCBA', () =>
   });
 });
 
-test.describe('what the prompt tells the model', () => {
-  const read = (page) => page.evaluate(() => {
-    const bt = window.NOTE_TOOLS.find((t) => t.id === 'bt');
-    return { system: bt.buildSystem(), triage: bt.triageSystem, labeled: bt.buildLabeledPrompt({}) };
-  });
-
-  test('BT or staff, never "the behavior technician" as the example register', async ({ page }) => {
-    await ready(page);
-    const { system } = await read(page);
-    expect(system).toMatch(/Name the actor \\?"BT\\?" or \\?"staff\\?"/);
-    expect(system).not.toMatch(/The behavior technician implemented/);
-    expect(system).not.toMatch(/\\"The behavior technician ran mixed trials\\"/);
-    // The phrase may still appear, but only as the thing it forbids.
-    const uses = system.match(/the behavior technician/gi) || [];
-    uses.forEach(() => expect(system).toMatch(/NEVER write \\?"the behavior technician\\?"/));
-  });
-
-  test('a program is never declared complete and a plan is never invented', async ({ page }) => {
-    await ready(page);
-    const { system } = await read(page);
-    expect(system).toMatch(/WHAT THE NOTE MAY CLAIM/);
-    expect(system).toMatch(/Never write that a program, target or goal is complete, mastered/);
-    expect(system).toMatch(/never write a plan or a next step/);
-  });
-
-  test('prompting is "independently" or "with prompts" and the direction, not a prompt type', async ({ page }) => {
-    await ready(page);
-    const { system } = await read(page);
-    expect(system).toMatch(/\\?"independently\\?" or \\?"with prompts\\?"/);
-    expect(system).not.toMatch(/Name prompt types specifically/);
-  });
-
-  test('no behavior, and a strategy that failed, each have their shape', async ({ page }) => {
-    await ready(page);
-    const { system } = await read(page);
-    expect(system).toMatch(/WHEN NO BEHAVIOR OF CONCERN OCCURRED/);
-    expect(system).toMatch(/effective in reducing its frequency/);
-    expect(system).toMatch(/WHEN A STRATEGY DID NOT WORK/);
-    expect(system).toMatch(/ABC data/);
-    expect(system).toMatch(/preference assessment/);
-  });
-
-  test('triage asks for direction, and for a second antecedent without forcing one', async ({ page }) => {
-    await ready(page);
-    const { triage } = await read(page);
-    expect(triage).toMatch(/A PROGRAM WITH NO DIRECTION/);
-    expect(triage).toMatch(/Never ask for a prompt type or a count/);
-    expect(triage).toMatch(/FEWER THAN TWO ANTECEDENT STRATEGIES/);
-    expect(triage).toMatch(/only one, that is a complete answer/);
-    expect(triage).toMatch(/A STRATEGY THAT DID NOT WORK, WITH NOTHING AFTER IT/);
-  });
-});
+/* WHAT THE PROMPT TELLS THE MODEL used to be pinned here against bt's
+ * buildSystem() and triageSystem. Both left the public files with card DEV-111,
+ * so those checks are in voice-module, against the stored prompts, in
+ * prompt-api/test/bt-prompt-content.test.js and
+ * bt_triage-prompt-content.test.js. */
