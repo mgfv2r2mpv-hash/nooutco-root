@@ -22,6 +22,11 @@ import path from 'node:path';
 
 const V1_KEY = 'noaba.nonpii.v1';
 const V2_KEY = 'noaba.nonpii.v2';
+// The device mirror of the live list since DEV-110 Rev 2.
+const V3_KEY = 'noaba.nonpii.v3';
+// Seed the device mirror the way a sync leaves it. A page clear no longer
+// writes it: only the server list does.
+const seedTerm = (page, term) => page.evaluate(([k, t]) => localStorage.setItem(k, JSON.stringify([{ term: t, certifiedAt: '2026-01-01T00:00:00Z' }])), [V3_KEY, term]);
 
 function tokenFor(kid = 'kid-exempt-1') {
   const payload = { role: 'user', kid, exp: Math.floor(Date.now() / 1000) + 3600, tools: ['bt'] };
@@ -62,7 +67,7 @@ async function waitForStopwordMerge(page) {
 test.describe('a role cue beats a non-PII exemption', () => {
   test('a Title Case role cue beats a non-PII exemption', async ({ page }) => {
     await openScrubPage(page);
-    await page.evaluate(() => window.NotesGate.nonPii.saveTerm('kaelen'));
+    await seedTerm(page, 'kaelen');
 
     // Still exempted where nothing says it is a person.
     expect(await detect(page, 'We ran Kaelen drills today.')).not.toContain('kaelen');
@@ -72,7 +77,7 @@ test.describe('a role cue beats a non-PII exemption', () => {
 
   test('a lowercase role cue beats a non-PII exemption', async ({ page }) => {
     await openScrubPage(page);
-    await page.evaluate(() => window.NotesGate.nonPii.saveTerm('kaelen'));
+    await seedTerm(page, 'kaelen');
 
     expect(await detect(page, 'we ran kaelen drills today')).not.toContain('kaelen');
     expect(await detect(page, 'client kaelen tacted 8 of 10')).toContain('kaelen');
@@ -120,30 +125,32 @@ test.describe('a merged stopword on FIRST_NAMES', () => {
 });
 
 test.describe('the device non-PII store', () => {
-  test('the v1 device non-PII key is removed on load', async ({ page }) => {
-    await openScrubPage(page);
-    // Synthetic entry, seeded by this test into this test's own browser.
-    await page.evaluate((k) => localStorage.setItem(k, JSON.stringify([{ term: 'quillon', certifiedAt: '2026-01-01T00:00:00Z' }])), V1_KEY);
+  for (const OLD_KEY of [V1_KEY, V2_KEY]) {
+    test(`the ${OLD_KEY} device non-PII key is removed on load without a getItem`, async ({ page }) => {
+      await openScrubPage(page);
+      // Synthetic entry, seeded by this test into this test's own browser.
+      await page.evaluate((k) => localStorage.setItem(k, JSON.stringify([{ term: 'quillon', certifiedAt: '2026-01-01T00:00:00Z' }])), OLD_KEY);
 
-    // Record every key read through getItem from the first script on.
-    await page.addInitScript(() => {
-      const reads = [];
-      const orig = Storage.prototype.getItem;
-      Storage.prototype.getItem = function (k) { reads.push(String(k)); return orig.call(this, k); };
-      window.__storageReads = reads;
+      // Record every key read through getItem from the first script on.
+      await page.addInitScript(() => {
+        const reads = [];
+        const orig = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (k) { reads.push(String(k)); return orig.call(this, k); };
+        window.__storageReads = reads;
+      });
+      await page.reload();
+      await page.waitForFunction(() => !!(window.NotesGate && window.NotesScrub));
+
+      const out = await page.evaluate((k) => ({
+        readOld: window.__storageReads.includes(k),
+        hasOld: Object.prototype.hasOwnProperty.call(localStorage, k),
+      }), OLD_KEY);
+      expect(out.readOld).toBe(false);
+      expect(out.hasOld).toBe(false);
+      // The removed entry no longer exempts anything.
+      expect(await detect(page, 'We ran Quillon drills today.')).toContain('quillon');
     });
-    await page.reload();
-    await page.waitForFunction(() => !!(window.NotesGate && window.NotesScrub));
-
-    const out = await page.evaluate((k) => ({
-      readV1: window.__storageReads.includes(k),
-      hasV1: Object.prototype.hasOwnProperty.call(localStorage, k),
-    }), V1_KEY);
-    expect(out.readV1).toBe(false);
-    expect(out.hasV1).toBe(false);
-    // The removed entry no longer exempts anything.
-    expect(await detect(page, 'We ran Quillon drills today.')).toContain('quillon');
-  });
+  }
 
   test('admin-approved terms still sync to the device store', async ({ page }) => {
     await openScrubPage(page, { serverTerms: [{ term: 'quillon', certifiedAt: '2026-01-01T00:00:00Z' }] });
@@ -151,8 +158,16 @@ test.describe('the device non-PII store', () => {
       !window.NotesScrub._detect('We ran Quillon drills today.').map((n) => n.toLowerCase()).includes('quillon'));
 
     const keys = await page.evaluate(() => Object.keys(localStorage));
-    expect(keys).toContain(V2_KEY);
+    expect(keys).toContain(V3_KEY);
     expect(keys).not.toContain(V1_KEY);
+    expect(keys).not.toContain(V2_KEY);
+  });
+
+  test('a term deleted on the server is gone from the device after the next sync', async ({ page }) => {
+    await page.addInitScript((k) => localStorage.setItem(k, JSON.stringify([{ term: 'quillon', certifiedAt: '2026-01-01T00:00:00Z' }])), V3_KEY);
+    await openScrubPage(page, { serverTerms: [] });
+    await page.waitForFunction((k) => JSON.parse(localStorage.getItem(k) || '[]').length === 0, V3_KEY);
+    expect(await detect(page, 'We ran Quillon drills today.')).toContain('quillon');
   });
 });
 

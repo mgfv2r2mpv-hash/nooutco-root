@@ -331,6 +331,56 @@ naming three programmes pays 10 on its own. The maintainer's ruling is that the
 width stays and the cost is paid here instead, by a technician clearing a word
 once, before they draft, rather than by narrowing detection.
 
+### Superseded by DEV-110 Rev 2 (7 Dec 2026): page clears
+
+The user ruled that a non-admin clears a flagged word for that page load only,
+never persisted, and that only an admin persists a non-PHI word. So the
+encrypted device list below is gone, and what this slice says about it is
+history. What replaced it:
+
+- **The popover** (`assets/notes-clear-popover.js`) answers `notes-phi-mark`:
+  "Is this a name?" (ticked), "This time" or "This document", Confirm. Escape
+  or a click elsewhere changes nothing, and Generate never waits on it.
+- **Page memory** (`assets/notes-clears.js`). A clear is keyed by document, one
+  note of one tool, a key the engine steps on Clear. "This time" is an anchor:
+  the field, the exact spelling, its sentence, that sentence's ordinal among
+  identical ones, and the spelling's index inside it, so an edit to the
+  sentence lapses it. "This document" is every case-exact occurrence in the
+  intake. A clear in a box that is not the intake (a revision, an answer, an
+  ask) covers that box's sentences only. Reload, a back-forward restore, a
+  different sign-in and Clear all empty the clears. Every `noaba_screen_` key
+  is removed on load by its name, never read.
+- **The swap.** `NotesScrub.keepingClears(fields, fn)` reads identifier spans
+  and role-cued words from the text first, then swaps each cleared occurrence
+  outside them for a private-use sentinel, runs the scrub, and swaps back. A
+  role cue anywhere in the note, or an identifier around the word, beats any
+  clear. A word cleared everywhere mints no token.
+- **The suggestion (x) and left masked (y).** The first clear of a word in a
+  note posts `{term}` to `/api/nonpii`, from any login; the worker keeps one
+  record per word in `nonpii-suggest:v1`. Each masked word is posted once per
+  note as a SHA-256 hash to `/api/nonpii/masked`, which counts a match and
+  drops the rest unstored. The Algorithm Lab lists the records with both
+  counts; Accept writes `nonpii:v2`, the live list the device mirrors under
+  `noaba.nonpii.v3`, replaced on every sync.
+- **The hash hides nothing from our own server.** A masked word goes as the
+  SHA-256 of its lowercase spelling, and for a common first name that is
+  reversible by dictionary. What it buys is that the request carries no
+  readable word and the worker stores nothing for a hash that matches no
+  suggestion, not secrecy.
+- **Multi-word names stay whole.** `detectNames` returns single words, so a
+  clear never reaches a word that runs into another detected word across a
+  space or a hyphen (`nameSpans` in `notes-clears.js`).
+- **D4 is open.** Whether an admin may accept a word on FIRST_NAMES is the
+  user's call. `LIVE_TERM_MAY_BE_FIRST_NAME` in `notes-gate.js` is its one
+  switch; true keeps D1's admin power as it stands. Flipping it to false
+  should also add the same check to `commitTerm` in the worker, so the
+  server refuses what the admin page refuses.
+
+Tests: `page-clears.spec.js`, `page-clears-popover.spec.js`,
+`nonpii-suggest.spec.js`, `admin-nonpii-suggestions.spec.js`.
+`phi-screen-list.spec.js` is retired; its identifier cases moved to
+`page-clears.spec.js`.
+
 ### What a cleared word does
 
 `NotesScrub.screenAnswer(word, "not-a-person" | "take-it")` records one of the

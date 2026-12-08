@@ -33,7 +33,7 @@
  * the after-the-fact notice, which offered every substituted word back as "not a
  * name". That button is gone too: it persisted the word on the device and queued
  * it for every device, from any login, so one wrong tap sent a real name as
- * written in every note after. notPii() stays, with no interface caller.
+ * written in every note after. A clear now lasts one page load (notes-clears.js).
  *
  * Tokens stay in the output (de-identified AND retrievable - the clinician
  * substitutes real names in their own EHR). The name->token map is NEVER
@@ -135,112 +135,57 @@
 
   function scrub() { return (window.NotesGate && window.NotesGate._scrub) || null; }
 
-  /* DETECTION, THEN THE TECHNICIAN'S OWN SCREEN LIST, IN THAT ORDER.
+  /* DETECTION. Every path that flags a name on this page comes through here,
+   * so the overlay that glows while someone types and the review that mints
+   * the tokens cannot disagree about what is a name.
    *
-   * Every path that flags a name on this page comes through here, which is the
-   * point: the overlay that glows while someone types and the review that mints
-   * the tokens used to ask the gate separately, and a consult wired into one of
-   * them would have left the other flagging words the technician had already
-   * cleared.
-   *
-   * `stats` is an out-parameter and it is optional on purpose. Passing one marks
-   * the caller as the DRAFTING path, which is the only path allowed to refresh
-   * an entry's expiry clock or emit a count. The overlay runs on a keystroke and
-   * would otherwise write an encrypted record per character.
+   * A word the technician cleared is NOT filtered here. A clear is about one
+   * occurrence or one spelling in one note, so it is applied where the text is
+   * scrubbed, by keepingClears() (notes-clears.js), which swaps the cleared
+   * occurrences out before detection and back after.
    */
-  function detect(freeText, stats) {
+  function detect(freeText) {
     var s = scrub();
-    var names = s ? s.detectNames(freeText) : [];
-    return screenFilter(names, freeText, stats);
+    return s ? s.detectNames(freeText) : [];
   }
 
-  function screenStore() { return (window.NotesGate && window.NotesGate.screen) || null; }
+  function clears() { return window.NotesClears || null; }
 
-  /* The type-time screen list, consulted before anything is flagged.
+  /* THE ANSWER TO "Is this a name?" ON A TAPPED WORD (the user's D3 ruling).
    *
-   * A technician clears a highlighted word as "not a person" and it stops being
-   * flagged on this device. Two rules are what make that safe to do at typing
-   * speed rather than in a dialog somebody clicks through.
-   *
-   * IT ONLY EVER TOUCHES NAMES. This filters the output of the capitalised-word
-   * heuristic and nothing else. identifierMap() runs first, from review(), and
-   * never reads the list at all, so a date, a phone number, an address, a ZIP,
-   * an email, an SSN or a record number keeps its pass whatever is in the list
-   * and whatever a caller does. The store refusing to hold one of those is the
-   * second lock rather than the only one.
-   *
-   * ADJACENCY BEATS A PRIOR SCREEN. "Grace" cleared as a programme name stays
-   * cleared right up until somebody writes "mom Grace", "client Grace" or
-   * "Grace, his mother", and then it is flagged anyway. A screening answer is
-   * about a word; a role cue attached to that word is the text saying that this
-   * time it is about a person. cueRole() decides it, which is the same rule the
-   * token path uses, so the two cannot drift apart.
+   * opts: { field, text, start, end, name, scope }. Unticked clears the tapped
+   * occurrence ("time") or every occurrence of that spelling in the note
+   * ("document") for this page load; ticked masks again. The first clear of a
+   * word in a note posts that one word as a suggestion for an admin (D1). The
+   * audit carries three integers, never the word.
    */
-  function screenFilter(names, text, stats) {
-    var store = screenStore();
-    if (!store || !names || !names.length) return names || [];
-    var kept = [];
-    var suppressed = [];
-    var cued = 0;
-    names.forEach(function (n) {
-      if (!store.has(n)) { kept.push(n); return; }
-      if (cueRole(n, text)) { kept.push(n); cued += 1; return; }
-      suppressed.push(n);
-    });
-    if (stats) {
-      stats.screened = suppressed.length;
-      stats.cued = cued;
-      if (suppressed.length) store.seen(suppressed);
+  function pageClear(opts) {
+    var C = clears();
+    if (!C) return { ok: false, reason: "unavailable" };
+    var o = opts || {};
+    var res = C.confirm(o);
+    if (!res.ok) return res;
+    var gate = window.NotesGate;
+    if (res.cleared && gate && gate.nonPii && gate.nonPii.suggest) gate.nonPii.suggest(res.word, C.doc());
+    if (gate && gate.audit) {
+      gate.audit.emit("phi_screen_answer", {
+        cleared: res.cleared ? 1 : 0,
+        confirmed: res.cleared ? 0 : 1,
+        document: o.scope === "document" ? 1 : 0,
+      });
     }
-    return kept;
+    try {
+      window.dispatchEvent(new CustomEvent("notes-page-clear", { detail: { name: !res.cleared, word: res.word } }));
+    } catch (e) {}
+    return res;
   }
 
-  /* COUNTS AND THE PASS NAME, NEVER THE WORD.
-   *
-   * What anyone reading this back needs is how often the name pass is being
-   * overruled and how often a role cue took an answer back, not which words were
-   * involved. The word is the one thing here that could be clinical, so it is
-   * not in scope: this function is handed two integers and a fixed pass name and
-   * has no reader for the list at all.
-   */
-  function screenAudit(opts, stats) {
-    if (!stats || (!stats.screened && !stats.cued)) return;
-    var a = window.NotesGate && window.NotesGate.audit;
-    if (!a) return;
-    var tool = String((opts && opts.tool) || "");
-    a.emit("phi_screen", {
-      tool: /^[a-z0-9_-]{1,16}$/.test(tool) ? tool : "notes",
-      pass: "name",
-      screened: stats.screened,
-      cued: stats.cued,
-    });
-  }
-
-  /* The two answers a highlighted word can carry, and the only two.
-   *
-   * "not a person" clears it for this technician on this device. "yes, take it"
-   * affirms the flag, and undoes a previous clearing if there was one, which is
-   * how a mis-tap is repaired without anybody building a settings screen.
-   *
-   * Both record a count and the pass name. Neither records the word.
-   */
-  function screenAnswer(word, answer) {
-    var store = screenStore();
-    if (!store) return false;
-    var cleared = 0;
-    if (answer === "not-a-person") {
-      if (!store.add(word)) return false;
-      cleared = 1;
-    } else if (answer === "take-it") {
-      store.remove(word);
-    } else {
-      return false;
-    }
-    var a = window.NotesGate && window.NotesGate.audit;
-    if (a) {
-      a.emit("phi_screen_answer", { pass: "name", cleared: cleared, confirmed: cleared ? 0 : 1 });
-    }
-    return true;
+  /* Run a scrub with the page clears kept: see NotesClears.keepingClears. A
+     page without notes-clears.js scrubs exactly as before. */
+  function keepingClears(fields, fn, opts) {
+    var C = clears();
+    if (C) return C.keepingClears(fields, fn, opts);
+    return fn(fields, function (t) { return t; });
   }
 
   function roleByKey(key) {
@@ -1011,9 +956,8 @@
    * nested inside it and break the address in half. buildMap then sorts names
    * longest-first for the same reason, so "John Smith" goes before "John".
    *
-   * `certified` stays in the returned shape and stays empty. Certifying happens
-   * after the fact now, through notPii(), rather than before the fact in a dialog.
-   * Every caller destructures this object and there was no reason to churn them.
+   * `certified` stays in the returned shape and stays empty. Every caller
+   * destructures this object and there was no reason to churn them.
    */
   function review(opts) {
     return new Promise(function (resolve) {
@@ -1022,24 +966,12 @@
          numbering instead of colliding with it. Absent on a first draft, which
          is the same as an empty map. */
       var seen = (opts && opts.seen) || [];
-      /* A SCRUB WITH NOTHING ALREADY ISSUED IS A NEW NOTE, and a new note is
-         what the screen list counts its expiry in. A revision carries the note's
-         map forward and must not tick the counter a second time, or a technician
-         who revises hard would expire their own answers in an afternoon. The
-         engine says so outright with `newNote`; the derivation is for the
-         callers that do not, and it agrees with the engine on both branches. */
-      var newNote = (opts && typeof opts.newNote === "boolean") ? opts.newNote : !seen.length;
-      var store = screenStore();
-      if (newNote && store) store.advanceNote();
-
-      /* IDENTIFIERS FIRST, AND THAT ORDER IS THE SCREEN LIST'S OTHER GUARANTEE.
-         This pass runs before the name pass and never consults the list, so a
-         screened word sitting inside an address or a labelled record number
-         cannot take the identifier's pass away with it. */
+      /* IDENTIFIERS FIRST. This pass runs before the name pass and never reads
+         the page clears, so a cleared word sitting inside an address or a
+         labelled record number cannot take the identifier's pass away with it.
+         keepingClears() also refuses to swap such a word out at all. */
       var idMap = identifierMap(freeText, seen);
-      var stats = { screened: 0, cued: 0 };
-      var names = detect(freeText, stats);
-      screenAudit(opts, stats);
+      var names = detect(freeText);
 
       var defaults = names.length ? defaultTokens(names, freeText, seen) : [];
       var built = names.length ? buildMap(names.map(function (name, i) {
@@ -1064,30 +996,16 @@
       if (reportable.length && window.NotesGate && window.NotesGate.pii) {
         window.NotesGate.pii.reportScrubbed(reportable.map(function (m) { return m.name; }));
       }
+      /* LEFT MASKED (y): the same words, as hashes, once per note, so an admin
+         can see a suggested word that technicians also send masked. A word
+         cleared everywhere never reaches the map, so it is never counted. */
+      if (reportable.length && window.NotesGate && window.NotesGate.nonPii && window.NotesGate.nonPii.reportMasked) {
+        var doc = (opts && opts.doc) || (clears() ? clears().doc() : "");
+        window.NotesGate.nonPii.reportMasked(reportable.map(function (m) { return m.name; }), doc);
+      }
 
       resolve({ cancelled: false, map: map, certified: [] });
     });
-  }
-
-  /* The escape that used to be a checkbox in the dialog.
-   *
-   * Certifying a term as not-PII is the only way to stop a false positive coming
-   * back - a programme called Grace, a school called Bishop, a curriculum called
-   * Milestones. The dialog owned that, and the dialog is gone, so the notice owns
-   * it instead: the clinician clicks the word in "removed before this left your
-   * device" and it is never taken again.
-   *
-   * Deliberately one-way. It stops the NEXT scrub and does not put the word back
-   * into the draft just written, because that draft came out of a prompt the model
-   * read with a token in it. Re-inserting a name into prose built around "Client"
-   * produces a sentence nobody wrote.
-   */
-  function notPii(name) {
-    var term = String(name || "").trim();
-    if (!term) return false;
-    if (!(window.NotesGate && window.NotesGate.nonPii)) return false;
-    window.NotesGate.nonPii.saveTerm(term);
-    return true;
   }
 
   /* ─────────────────── Live PHI highlighting ─────────────────── */
@@ -1114,9 +1032,9 @@
   /* WHERE EVERY FLAGGED WORD SITS, computed once and read by both halves.
    *
    * The overlay draws from this and the tap handler answers from it, so what
-   * glows and what a tap means cannot disagree. It also goes through detect(),
-   * which is what puts the technician's screen list in front of the overlay as
-   * well as in front of the tokens.
+   * glows and what a tap means cannot disagree. Given the field, each span also
+   * says whether the technician cleared it on this page (`cleared`), so a
+   * cleared word stops glowing and can still be tapped to undo.
    *
    * SPANS RATHER THAN REPLACEMENT INTO THE MARKED-UP STRING. The old pass wrapped
    * each name by running its regex over HTML that already had marks in it, so a
@@ -1125,7 +1043,7 @@
    * taken is dropped, longest name first, which is the same longest-first rule
    * buildMap uses on the token path and for the same reason.
    */
-  function detectedSpans(text) {
+  function detectedSpans(text, field) {
     var t = String(text || "");
     if (!t) return [];
     var names = detect(t);
@@ -1149,6 +1067,11 @@
         }
       });
     spans.sort(function (a, b) { return a.start - b.start; });
+    var C = clears();
+    if (C && field) {
+      var st = C.statusMany(field, t, spans);
+      spans.forEach(function (sp, i) { sp.cleared = !!st[i].cleared; });
+    }
     return spans;
   }
 
@@ -1162,25 +1085,32 @@
    * onto the span the overlay drew. Mouse and touch both set it, so one path
    * covers a laptop and a phone with no second code path to keep in step.
    */
-  function markAt(text, index) {
+  function markAt(text, index, field) {
     var i = Number(index);
     if (!isFinite(i)) return null;
-    var spans = detectedSpans(text);
+    var spans = detectedSpans(text, field);
     for (var k = 0; k < spans.length; k++) {
       if (i >= spans[k].start && i <= spans[k].end) return spans[k];
     }
     return null;
   }
 
+  function fieldOf(ta) {
+    var C = clears();
+    return C ? C.fieldKeyOf(ta) : null;
+  }
+
   function _syncHighlight(ta, hl) {
     var text = ta.value;
-    var spans = detectedSpans(text);
+    var spans = detectedSpans(text, fieldOf(ta));
     if (!spans.length) { hl.innerHTML = "​"; return; } // zero-width space keeps height
 
     var out = "";
     var at = 0;
     spans.forEach(function (sp) {
-      out += escHtml(text.slice(at, sp.start)) + "<mark>" + escHtml(text.slice(sp.start, sp.end)) + "</mark>";
+      out += escHtml(text.slice(at, sp.start)) +
+        '<mark data-start="' + sp.start + '"' + (sp.cleared ? ' class="phi-cleared"' : "") + ">" +
+        escHtml(text.slice(sp.start, sp.end)) + "</mark>";
       at = sp.end;
     });
     out += escHtml(text.slice(at));
@@ -1242,6 +1172,10 @@
       markCSS.textContent =
         "[data-phi-hl]{background:transparent!important;position:relative;z-index:1;}" +
         ".phi-hl-layer mark{background:#fffb80;color:transparent;border-radius:2px;}" +
+        // A word cleared on this page: no glow, a dotted underline so a tap
+        // can still find it to undo.
+        ".phi-hl-layer mark.phi-cleared{background:transparent;text-decoration:underline dotted #5a6b4a;" +
+        "text-decoration-color:#5a6b4a;text-underline-offset:3px;}" +
         ".phi-hl-layer::-webkit-scrollbar{display:none;}";
       document.head.appendChild(markCSS);
     }
@@ -1295,12 +1229,12 @@
      * a tap that lands on no mark costs one detect() and changes nothing.
      */
     function askAboutMark() {
-      var hit = markAt(ta.value, ta.selectionStart);
+      var hit = markAt(ta.value, ta.selectionStart, fieldOf(ta));
       if (!hit) return;
       try {
         ta.dispatchEvent(new CustomEvent("notes-phi-mark", {
           bubbles: true,
-          detail: { word: hit.word, name: hit.name, start: hit.start, end: hit.end, field: ta },
+          detail: { word: hit.word, name: hit.name, start: hit.start, end: hit.end, cleared: !!hit.cleared, field: ta },
         }));
       } catch (e) {}
     }
@@ -1334,7 +1268,6 @@
     SCRUB_GUIDANCE: SCRUB_GUIDANCE,
     acknowledge: acknowledge,
     review: review,
-    notPii: notPii,
     verifyOutput: verifyOutput,
     applyMap: applyMap,
     restoreOutput: restoreOutput,
@@ -1350,15 +1283,16 @@
     withoutRoleWords: withoutRoleWords,
     persistMap: persistMap,
     installPHIHighlight: installPHIHighlight,
-    /* The type-time screen list. screenAnswer records one of the two answers a
-       tapped mark can carry; markAt says which mark a caret offset is in, which
-       is how a tap on the textarea becomes an answer about a word. */
-    screenAnswer: screenAnswer,
+    /* The page clears. pageClear answers "Is this a name?" for a tapped mark;
+       keepingClears wraps a scrub so a cleared occurrence goes as typed; markAt
+       says which mark a caret offset is in, which is how a tap on the textarea
+       becomes an answer about a word. */
+    pageClear: pageClear,
+    keepingClears: keepingClears,
     markAt: markAt,
     // exposed for testing / the stress-test page
     _detect: detect,
     _detectedSpans: detectedSpans,
-    _screenFilter: screenFilter,
     _buildMap: buildMap,
     _guessRole: guessRole,
     _defaultTokens: defaultTokens,
