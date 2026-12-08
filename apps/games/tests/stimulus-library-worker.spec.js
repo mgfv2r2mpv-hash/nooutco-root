@@ -28,12 +28,14 @@ const GAMES_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 const LIBRARY_GAMES = ['clock', 'receptive', 'matching'];
 
 const ADMIN_SECRET = 'test-admin-secret';
+// Signs the admin tokens; the Worker no longer takes a hash of ADMIN_SECRET.
+const ADMIN_TOKEN_KEY = 'test-admin-token-key';
 /** Exercises the retarget: game files live under this subdirectory of the repo. */
 const REPO_SUBDIR = 'apps/games';
 
 const env = {
   GITHUB_TOKEN: 'token', GITHUB_OWNER: 'owner', GITHUB_REPO: 'repo',
-  GITHUB_BRANCH: 'main', ADMIN_SECRET, REPO_SUBDIR,
+  GITHUB_BRANCH: 'main', WORKER_ENV: 'prod', ADMIN_SECRET, ADMIN_TOKEN_KEY, REPO_SUBDIR,
 };
 
 /** Repo paths the Worker reads or writes, prefixed exactly as `gh()` does. */
@@ -67,7 +69,7 @@ test.afterEach(() => {
 
 async function post(hub, endpoint, payload) {
   globalThis.fetch = hub.fetch;
-  const token = await adminToken(ADMIN_SECRET);
+  const token = await adminToken(ADMIN_TOKEN_KEY);
   const response = await worker.fetch(adminRequest(endpoint, payload, token), env);
   return { status: response.status, body: await response.json() };
 }
@@ -352,7 +354,7 @@ test.describe('worker: shared stimulus library', () => {
     const hub = new FakeGitHub(files);
 
     globalThis.fetch = hub.fetch;
-    const token = await adminToken(ADMIN_SECRET);
+    const token = await adminToken(ADMIN_TOKEN_KEY);
     const response = await worker.fetch(
       adminRequest('/api/admin/save-image', uploadPayload({
         game: 'IDMatchGame', folder: 'T_household_items', filename: 'desk-lamp.png', seed: 'desk-lamp',
@@ -381,7 +383,7 @@ test.describe('worker: shared stimulus library', () => {
     };
 
     globalThis.fetch = racing;
-    const token = await adminToken(ADMIN_SECRET);
+    const token = await adminToken(ADMIN_TOKEN_KEY);
     const response = await worker.fetch(
       adminRequest('/api/admin/save-image', uploadPayload({
         game: 'IDMatchGame', folder: 'T_household_items', filename: 'desk-lamp.png', seed: 'desk-lamp',

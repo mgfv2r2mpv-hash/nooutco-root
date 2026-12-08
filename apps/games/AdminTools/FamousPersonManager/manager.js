@@ -3,9 +3,9 @@
    Famous Person Manager - edits the Red Carpet Convos roster
    (apps/games/red-carpet-convos/people.json).
 
-   Auth matches the other AdminTools managers: the ADMIN_SECRET_HASH
-   placeholder is rewritten per request by _worker.js; the typed
-   password's SHA-256 must match it, and becomes the Bearer token.
+   Auth matches the other AdminTools managers: admin-auth.js logs in at
+   /api/admin/auth (with a Turnstile check) and holds the token that
+   rides as the Bearer on every call.
 
    Endpoints (all POST, Bearer-gated in the Worker):
      rcc-save-facts        { people }            → commit people.json
@@ -13,11 +13,8 @@
      person-suggestions    { action, name? }     → list / dismiss queue
    ══════════════════════════════════════════════════════════════════ */
 (function () {
-  // ── Auth (ported from FFCGManager) ─────────────────────────────────
-  // The hash is injected into index.html by _worker.js and exposed as a global
-  // (HTML-only rewrite - it cannot live in this .js file).
-  const ADMIN_SECRET_HASH = window.ADMIN_SECRET_HASH || "";
-  let token = localStorage.getItem('admin_token') || '';
+  // ── Auth (shared with the other managers through admin-auth.js) ─────
+  const auth = window.NoocAdminAuth;
 
   const adminGear = document.getElementById('admin-gear');
   const adminModal = document.getElementById('admin-modal');
@@ -33,36 +30,29 @@
   });
   adminModal.addEventListener('click', function (e) { if (e.target === adminModal) adminModal.classList.remove('open'); });
 
-  async function sha256Hex(str) {
-    const buf = new TextEncoder().encode(str);
-    const digest = await crypto.subtle.digest('SHA-256', buf);
-    return Array.from(new Uint8Array(digest)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
-  }
-  async function adminUnlock() {
-    const pw = adminPwInput.value;
-    if (!pw) { adminPwError.textContent = 'Enter password.'; return; }
-    const hash = await sha256Hex(pw);
-    if (hash === ADMIN_SECRET_HASH) { token = hash; localStorage.setItem('admin_token', hash); setGearAuthed(true); adminModal.classList.remove('open'); initApp(); }
-    else { adminPwError.textContent = 'Incorrect password.'; adminPwInput.value = ''; adminPwInput.focus(); }
-  }
-  document.getElementById('admin-unlock-btn').addEventListener('click', adminUnlock);
-  adminPwInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') adminUnlock(); });
+  auth.bindLoginForm({
+    input: adminPwInput,
+    button: document.getElementById('admin-unlock-btn'),
+    error: adminPwError,
+    emptyMessage: 'Enter password.',
+    onSuccess: function () { setGearAuthed(true); adminModal.classList.remove('open'); initApp(); },
+  });
 
-  function handle401() { token = ''; localStorage.removeItem('admin_token'); setGearAuthed(false); showAdminModal('Session expired - re-enter password.'); }
+  function handle401() { auth.clear(); setGearAuthed(false); showAdminModal('Session expired - re-enter password.'); }
 
   async function adminPost(endpoint, body) {
     const ctrl = new AbortController();
     const timer = setTimeout(function () { ctrl.abort(); }, 35000);
     let res;
     try {
-      res = await fetch('../../api/admin/' + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token }, body: JSON.stringify(body), signal: ctrl.signal });
+      res = await fetch('../../api/admin/' + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': auth.authHeader() }, body: JSON.stringify(body), signal: ctrl.signal });
     } catch (e) { clearTimeout(timer); throw new Error(e.name === 'AbortError' ? 'Request timed out' : e.message); }
     clearTimeout(timer);
     if (res.status === 401) { handle401(); return null; }
     return res;
   }
 
-  if (token) { setGearAuthed(true); initApp(); } else { showAdminModal(); }
+  if (auth.isLoggedIn()) { setGearAuthed(true); initApp(); } else { showAdminModal(); }
 
   // ── Manager state ──────────────────────────────────────────────────
   var root = document.getElementById('fpm');

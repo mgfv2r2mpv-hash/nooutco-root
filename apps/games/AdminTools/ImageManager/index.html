@@ -11,6 +11,8 @@
 <link rel="stylesheet" href="/assets/admin-shell.css">
 <script src="/assets/nav-bar.js" defer></script>
 <script src="/assets/admin-shell.js" defer></script>
+<script src="/admin-auth.js"></script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: system-ui, sans-serif; background: #111; color: #eee; min-height: 100vh; }
@@ -565,9 +567,6 @@ function manifestImageSrc(game, imgPath) {
   return '../../' + game.folder + '/' + imgPath;          // legacy game-relative
 }
 
-const ADMIN_SECRET_HASH = "8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918";
-
-let token = localStorage.getItem('admin_token') || '';
 let activeGame = GAMES[0];
 let gameData = {}; // { [gameId]: { manifest | fpgPeople } }
 let activeFolder = null;
@@ -592,7 +591,7 @@ function showAdminModal(msg) {
   setTimeout(() => adminPwInput.focus(), 50);
 }
 
-if (token) { setGearAuthed(true); initApp(); }
+if (window.NoocAdminAuth.isLoggedIn()) { setGearAuthed(true); initApp(); }
 else { showAdminModal(); }
 
 adminGear.addEventListener('click', () => {
@@ -605,35 +604,21 @@ adminGear.addEventListener('click', () => {
 });
 adminModal.addEventListener('click', e => { if (e.target === adminModal) adminModal.classList.remove('open'); });
 
-async function sha256Hex(str) {
-  const buf    = new TextEncoder().encode(str);
-  const digest = await crypto.subtle.digest('SHA-256', buf);
-  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
-async function adminUnlock() {
-  const pw = adminPwInput.value;
-  if (!pw) { adminPwError.textContent = 'Enter your password.'; return; }
-  const hash = await sha256Hex(pw);
-  if (hash === ADMIN_SECRET_HASH) {
-    token = hash;
-    localStorage.setItem('admin_token', hash);
+// Login goes through admin-auth.js: /api/admin/auth with a Turnstile check.
+window.NoocAdminAuth.bindLoginForm({
+  input: adminPwInput,
+  button: document.getElementById('admin-unlock-btn'),
+  error: adminPwError,
+  emptyMessage: 'Enter your password.',
+  onSuccess: () => {
     setGearAuthed(true);
     adminModal.classList.remove('open');
     initApp();
-  } else {
-    adminPwError.textContent = 'Incorrect password.';
-    adminPwInput.value = '';
-    adminPwInput.focus();
-  }
-}
-
-document.getElementById('admin-unlock-btn').addEventListener('click', adminUnlock);
-adminPwInput.addEventListener('keydown', e => { if (e.key === 'Enter') adminUnlock(); });
+  },
+});
 
 function handle401() {
-  token = '';
-  localStorage.removeItem('admin_token');
+  window.NoocAdminAuth.clear();
   setGearAuthed(false);
   showAdminModal('Session expired - re-enter password.');
 }
@@ -647,7 +632,7 @@ async function adminPost(endpoint, body) {
   try {
     res = await fetch('../../api/admin/' + endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      headers: { 'Content-Type': 'application/json', 'Authorization': window.NoocAdminAuth.authHeader() },
       body: JSON.stringify(body),
       signal: ctrl.signal,
     });
