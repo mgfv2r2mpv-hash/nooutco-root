@@ -9,8 +9,9 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { TURNSTILE_VERIFY_URL, signAdminToken } from '../../shared/admin-token.js';
 
@@ -106,4 +107,21 @@ export function pageToken(secondsFromNow = 3600) {
   const part = Buffer.from(JSON.stringify(payload)).toString('base64')
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return `${part}.synthetic-signature`;
+}
+
+/**
+ * The apex Pages worker, loaded as an ES module. apps/apex has no package.json,
+ * and Node 20 (CI) reads a typeless .js as CommonJS, so the worker and the one
+ * module it imports are copied to a temp folder as .mjs and imported from there.
+ */
+export async function loadApexWorker() {
+  const apexDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apex');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apex-worker-'));
+  fs.mkdirSync(path.join(dir, 'shared'));
+  const source = fs.readFileSync(path.join(apexDir, '_worker.js'), 'utf8');
+  const rewritten = source.replace('"./shared/admin-token.js"', '"./shared/admin-token.mjs"');
+  if (rewritten === source) throw new Error('apex _worker.js no longer imports ./shared/admin-token.js');
+  fs.writeFileSync(path.join(dir, '_worker.mjs'), rewritten);
+  fs.copyFileSync(path.join(apexDir, 'shared', 'admin-token.js'), path.join(dir, 'shared', 'admin-token.mjs'));
+  return (await import(pathToFileURL(path.join(dir, '_worker.mjs')).href)).default;
 }

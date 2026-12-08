@@ -11,7 +11,6 @@ import { test, expect } from '@playwright/test';
 
 import worker from '../worker.js';
 import pagesWorker from '../_worker.js';
-import * as apexModule from '../../apex/_worker.js';
 import { ADMIN_TOKEN_TTL_SECONDS } from '../shared/admin-token.js';
 import {
   SYNTHETIC_KEY,
@@ -20,15 +19,13 @@ import {
   bearerRequest,
   countingEnv,
   gamesToken,
+  loadApexWorker,
   sha256Hex,
   stubSiteverify,
   workerAdminRoutes,
 } from './lib/admin-auth-fixtures.mjs';
 
 const GAMES = 'https://games.nooutco.me';
-// apps/apex has no package.json, so the test runner loads its worker as
-// CommonJS and nests the default export one level down.
-const apexWorker = apexModule.default && apexModule.default.fetch ? apexModule.default : apexModule.default.default;
 const APEX = 'https://nooutco.me';
 
 let stub;
@@ -86,6 +83,7 @@ test('an apex token is refused by games, and a games token by apex', async () =>
   expect(await statusOf('/api/admin/ping', games, env)).toBe(200);
   expect(await statusOf('/api/admin/ping', apex, env)).toBe(401);
 
+  const apexWorker = await loadApexWorker();
   const apexEnv = { ADMIN_TOKEN_KEY: SYNTHETIC_KEY, VOTE_DATA: null };
   const call = async (token) =>
     (await apexWorker.fetch(bearerRequest(`${APEX}/api/admin/card-status`, token, {}), apexEnv)).status;
