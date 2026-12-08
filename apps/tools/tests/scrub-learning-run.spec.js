@@ -229,7 +229,7 @@ const modelSays = (payload, stop) => () => ({
 
 test.describe('what the run reports and what it writes', () => {
   test('a run that considers nothing says so, instead of answering a bare ok', async () => {
-    const kv = fakeKv({ 'nonpii:v1': [] });
+    const kv = fakeKv({ 'nonpii:v2': [] });
     const { report, calls } = await runWith(kv, modelSays({ suggestions: [], digest: '' }));
     expect(report.ok).toBe(true);
     expect(report.stopped).toBe('nothing-to-consider');
@@ -239,7 +239,7 @@ test.describe('what the run reports and what it writes', () => {
 
   test('a successful run reports what it considered, what it proposed, and what is left', async () => {
     const nonPii = Array.from({ length: 45 }, (_, i) => certified('term' + i, '06-01'));
-    const kv = fakeKv({ 'nonpii:v1': nonPii });
+    const kv = fakeKv({ 'nonpii:v2': nonPii });
     const { report } = await runWith(kv, modelSays({
       suggestions: [{ term: 'term0', reason: 'ordinary word', confidence: 'high' }],
       digest: 'one term looks safe',
@@ -255,7 +255,7 @@ test.describe('what the run reports and what it writes', () => {
      2026-08-25 sent thirteen certified terms under a flat max_tokens 512. */
   test('the budget it sends is sized to the batch, not to a constant', async () => {
     const nonPii = Array.from({ length: 13 }, (_, i) => certified('term' + i, '08-25'));
-    const kv = fakeKv({ 'nonpii:v1': nonPii });
+    const kv = fakeKv({ 'nonpii:v2': nonPii });
     const { calls } = await runWith(kv, modelSays({ suggestions: [], digest: '' }));
     const call = calls.find((c) => c.url.includes('anthropic'));
     expect(call.body.max_tokens).toBe(scrubBudget(13));
@@ -266,7 +266,7 @@ test.describe('what the run reports and what it writes', () => {
      certified terms left and a handful of admin problem strings still produces
      suggestions, and it would have gone out with the smallest budget there is. */
   test('a run with no certified terms but several problem strings is sized to the problem strings', async () => {
-    const kv = fakeKv({ 'nonpii:v1': [], 'scrub-learn:v1': Array.from({ length: 6 }, (_, i) => ({ text: 'string ' + i })) });
+    const kv = fakeKv({ 'nonpii:v2': [], 'scrub-learn:v1': Array.from({ length: 6 }, (_, i) => ({ text: 'string ' + i })) });
     const { calls } = await runWith(kv, modelSays({ suggestions: [], digest: '' }));
     const call = calls.find((c) => c.url.includes('anthropic'));
     expect(call.body.max_tokens).toBe(scrubBudget(6));
@@ -274,7 +274,7 @@ test.describe('what the run reports and what it writes', () => {
   });
 
   test('it asks for the answer under a schema rather than fishing it out of prose', async () => {
-    const kv = fakeKv({ 'nonpii:v1': [certified('transition', '06-01')] });
+    const kv = fakeKv({ 'nonpii:v2': [certified('transition', '06-01')] });
     const { calls } = await runWith(kv, modelSays({ suggestions: [], digest: '' }));
     const call = calls.find((c) => c.url.includes('anthropic'));
     expect(call.body.output_config.format.type).toBe('json_schema');
@@ -284,7 +284,7 @@ test.describe('what the run reports and what it writes', () => {
   /* The drain, proved over two runs rather than asserted about one. */
   test('a second run moves on to the next terms instead of re-reading the same batch', async () => {
     const nonPii = Array.from({ length: 45 }, (_, i) => certified('term' + i, '06-01'));
-    const kv = fakeKv({ 'nonpii:v1': nonPii });
+    const kv = fakeKv({ 'nonpii:v2': nonPii });
     const empty = modelSays({ suggestions: [], digest: '' });
 
     const first = await runWith(kv, empty);
@@ -300,7 +300,7 @@ test.describe('what the run reports and what it writes', () => {
   });
 
   test('a term the model declined is still marked seen, which is what lets the backlog move', async () => {
-    const kv = fakeKv({ 'nonpii:v1': [certified('raphael', '06-01')] });
+    const kv = fakeKv({ 'nonpii:v2': [certified('raphael', '06-01')] });
     await runWith(kv, modelSays({ suggestions: [], digest: 'nothing safe here' }));
     expect(kv.read(scrubLimits().seenKey)).toContain('raphael');
     expect(kv.read('scrub-suggestions:v1')).toEqual([]);
@@ -312,12 +312,12 @@ test.describe('a store it cannot read', () => {
      corrupt store as empty would let the run answer "nothing to consider" over
      213 waiting terms, which is the shape of the bug being removed. */
   test('a term store that will not parse stops the run and names the key', async () => {
-    const kv = fakeKv({ 'nonpii:v1': [] });
-    kv.store.set('nonpii:v1', '[{"term":"transition"');
+    const kv = fakeKv({ 'nonpii:v2': [] });
+    kv.store.set('nonpii:v2', '[{"term":"transition"');
     const { report, calls } = await runWith(kv, modelSays({ suggestions: [], digest: '' }));
     expect(report.ok).toBe(false);
     expect(report.stopped).toBe('store-unreadable');
-    expect(report.error).toContain('nonpii:v1');
+    expect(report.error).toContain('nonpii:v2');
     expect(calls.filter((c) => c.url.includes('anthropic'))).toHaveLength(0);
   });
 
@@ -336,7 +336,7 @@ test.describe('a run that fails costs nothing', () => {
   });
 
   test('a truncated call is reported as truncated rather than as a syntax error', async () => {
-    const kv = fakeKv({ 'nonpii:v1': [certified('transition', '06-01')] });
+    const kv = fakeKv({ 'nonpii:v2': [certified('transition', '06-01')] });
     const { report } = await runWith(kv, truncated);
     expect(report.ok).toBe(false);
     expect(report.stopped).toBe('model-response-truncated');
@@ -345,7 +345,7 @@ test.describe('a run that fails costs nothing', () => {
   });
 
   test('a failed run marks nothing seen, so the same terms come back next run', async () => {
-    const kv = fakeKv({ 'nonpii:v1': [certified('transition', '06-01')] });
+    const kv = fakeKv({ 'nonpii:v2': [certified('transition', '06-01')] });
     await runWith(kv, truncated);
     expect(kv.read(scrubLimits().seenKey)).toBeNull();
 
@@ -355,13 +355,13 @@ test.describe('a run that fails costs nothing', () => {
   });
 
   test('a failed run keeps the admin problem strings rather than clearing them unread', async () => {
-    const kv = fakeKv({ 'nonpii:v1': [], 'scrub-learn:v1': [{ text: 'Raphy went home' }] });
+    const kv = fakeKv({ 'nonpii:v2': [], 'scrub-learn:v1': [{ text: 'Raphy went home' }] });
     await runWith(kv, truncated);
     expect(kv.read('scrub-learn:v1')).toHaveLength(1);
   });
 
   test('a call that throws is reported as a failed call, not as a run that did nothing', async () => {
-    const kv = fakeKv({ 'nonpii:v1': [certified('transition', '06-01')] });
+    const kv = fakeKv({ 'nonpii:v2': [certified('transition', '06-01')] });
     const boom = () => ({ ok: false, status: 500, statusText: 'boom', json: async () => ({}) });
     const { report } = await runWith(kv, boom);
     expect(report.ok).toBe(false);
@@ -372,7 +372,7 @@ test.describe('a run that fails costs nothing', () => {
 
 test.describe('the guardrail still holds', () => {
   test('a term the model invented is refused, however confidently it is offered', async () => {
-    const kv = fakeKv({ 'nonpii:v1': [certified('transition', '06-01')] });
+    const kv = fakeKv({ 'nonpii:v2': [certified('transition', '06-01')] });
     const { report } = await runWith(kv, modelSays({
       suggestions: [
         { term: 'transition', reason: 'ordinary word', confidence: 'high' },
@@ -386,7 +386,7 @@ test.describe('the guardrail still holds', () => {
 
   test('a run proposes rather than approves: it never touches the live stopword list', async () => {
     const kv = fakeKv({
-      'nonpii:v1': [certified('transition', '06-01')],
+      'nonpii:v2': [certified('transition', '06-01')],
       'scrub-overrides:v1': { stopwords: ['session'], firstNames: ['raphael'] },
     });
     await runWith(kv, modelSays({
@@ -399,7 +399,7 @@ test.describe('the guardrail still holds', () => {
   });
 
   test('a reason is bounded, because it was the total length that killed the run', async () => {
-    const kv = fakeKv({ 'nonpii:v1': [certified('transition', '06-01')] });
+    const kv = fakeKv({ 'nonpii:v2': [certified('transition', '06-01')] });
     await runWith(kv, modelSays({
       suggestions: [{ term: 'transition', reason: 'x'.repeat(4000), confidence: 'high' }],
       digest: '',
@@ -408,7 +408,7 @@ test.describe('the guardrail still holds', () => {
   });
 
   test('the prompt asks for the bound it enforces, rather than enforcing one it never asked for', async () => {
-    const kv = fakeKv({ 'nonpii:v1': [certified('transition', '06-01')] });
+    const kv = fakeKv({ 'nonpii:v2': [certified('transition', '06-01')] });
     const { calls } = await runWith(kv, modelSays({ suggestions: [], digest: '' }));
     const call = calls.find((c) => c.url.includes('anthropic'));
     expect(call.body.system).toContain(String(scrubLimits().reasonChars));
