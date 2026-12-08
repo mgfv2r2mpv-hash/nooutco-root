@@ -39,12 +39,21 @@
  *   Reads famous-person/index.html from GitHub, calls Anthropic API for any person
  *   with fewer than 4 facts, then commits the updated file back to main.
  *
+ * POST /api/admin/auth            (login - { password, turnstileToken } -> { token, exp })
+ *   The token is signed with ADMIN_TOKEN_KEY and lasts 8 hours; every other
+ *   /api/admin/* route takes only that token as its Bearer (DEV-27).
+ *
  * Required Worker Secrets (set in Cloudflare dashboard):
  *   GITHUB_TOKEN - fine-grained PAT, Contents: Read & Write on the repo
  *   GITHUB_OWNER - GitHub username or org
  *   GITHUB_REPO - repository name
- *   ADMIN_SECRET - password used by AdminTools/ImageManager
+ *   ADMIN_SECRET - the shared admin password, compared only at login
+ *   ADMIN_TOKEN_KEY - signs login tokens (scripts/set-admin-token-key.mjs)
+ *   TURNSTILE_SECRET - the games Turnstile widget's secret; login fails closed without it
  *   ANTHRO_KEY - Anthropic API key (used by /api/admin/update-facts)
+ *
+ * Pinned in wrangler.toml: GITHUB_BRANCH (no fall back to main) and WORKER_ENV.
+ * A write needs both; the dev Worker (WORKER_ENV "dev") refuses every write.
  *
  * Route (Cloudflare dashboard → Websites → games.nooutco.me → Worker Routes):
  *   games.nooutco.me/api/*  →  this Worker
@@ -67,6 +76,7 @@ import {
   stemOf,
   stimulusId,
 } from './shared/stimuli/library.mjs';
+import { adminLogin, checkAdminToken } from './shared/admin-token.js';
 
 const KNOWN_GAMES = ['IDMatchGame', 'NameIDGame', 'FamousPersonGame', 'HickoryDickoryDockGame'];
 
@@ -112,6 +122,51 @@ const FFC_WRITE_REFUSED =
   + 'them.';
 const refuseFfcWrite = () => jsonError(FFC_WRITE_REFUSED, 409);
 
+/**
+ * Every route that commits to GitHub or puts or deletes in R2. Each one answers
+ * 503 with no GITHUB_BRANCH and 409 unless WORKER_ENV is "prod", after the
+ * admin check where it has one. rcc-generate-facts is listed whole: its batch
+ * mode commits.
+ */
+export const WRITE_ROUTES = new Set([
+  '/api/save-photo',
+  '/api/admin/save-image',
+  '/api/admin/migrate-portraits-r2',
+  '/api/admin/remove-image',
+  '/api/admin/archive-topic',
+  '/api/admin/restore-topic',
+  '/api/admin/purge-topic',
+  '/api/admin/rename-topic',
+  '/api/admin/save-display-name',
+  '/api/admin/ffc-save-items',
+  '/api/admin/ffc-save-image',
+  '/api/admin/ffc-remove-image',
+  '/api/admin/intraverbal-save-items',
+  '/api/admin/intraverbal-save-image',
+  '/api/admin/intraverbal-remove-image',
+  '/api/admin/sequences-save-symbols',
+  '/api/admin/update-facts',
+  '/api/admin/rcc-save-facts',
+  '/api/admin/rcc-generate-facts',
+  '/api/admin/batch',
+]);
+
+const WRITES_OFF_ON_DEV = 'Writes are off on dev.';
+const WRITES_NOT_CONFIGURED = 'Writes are not configured.';
+
+/** null when this Worker may write, else the refusal. */
+function writeGuard(env) {
+  if (env.WORKER_ENV !== 'prod') return jsonError(WRITES_OFF_ON_DEV, 409);
+  if (!env.GITHUB_BRANCH) return jsonError(WRITES_NOT_CONFIGURED, 503);
+  return null;
+}
+
+/** The branch every GitHub read and write uses. No fall back to main. */
+function branchOf(env) {
+  if (!env.GITHUB_BRANCH) throw new Error(WRITES_NOT_CONFIGURED);
+  return env.GITHUB_BRANCH;
+}
+
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
@@ -125,6 +180,18 @@ export default {
     // falls back to the static asset when the object isn't in R2 yet.
     if (request.method === 'GET' && pathname.startsWith('/api/img/')) {
       return handleServeImage(pathname, env);
+    }
+
+    if (request.method === 'POST' && pathname === '/api/admin/auth') {
+      return handleAdminAuth(request, env);
+    }
+
+    // The admin check comes first, so a caller with no login learns nothing
+    // about how this Worker is configured for writes.
+    if (request.method === 'POST' && WRITE_ROUTES.has(pathname)) {
+      const refused = (pathname.startsWith('/api/admin/') && await requireAdmin(request, env))
+        || writeGuard(env);
+      if (refused) return refused;
     }
 
     if (request.method === 'POST' && pathname === '/api/save-photo') {
@@ -314,17 +381,13 @@ async function ffcSuggestViaAI(env, bucket, tag, norm) {
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
 async function requireAdmin(request, env) {
-  const authHeader = request.headers.get('Authorization') || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
-  if (!token) return jsonError('Unauthorized', 401);
-  const secret = (env.ADMIN_SECRET ?? '').trim();
-  const buf = new TextEncoder().encode(secret);
-  const digest = await crypto.subtle.digest('SHA-256', buf);
-  const hash = Array.from(new Uint8Array(digest))
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
-  if (token !== hash) return jsonError('Unauthorized', 401);
-  return null;
+  const refused = await checkAdminToken(request, env, 'games');
+  return refused ? jsonError(refused.body.error, refused.status) : null;
+}
+
+async function handleAdminAuth(request, env) {
+  const { status, body } = await adminLogin(request, env, 'games');
+  return json(status === 200 ? { ok: true, ...body } : { ok: false, ...body }, status);
 }
 
 // ─── Existing save-photo handler ───────────────────────────────────────────────
@@ -343,8 +406,11 @@ async function handleSavePhoto(request, env) {
   try { parsedUrl = new URL(imageUrl); }
   catch { return jsonError('Invalid imageUrl', 400); }
 
-  if (!parsedUrl.hostname.endsWith('wikimedia.org') &&
-      !parsedUrl.hostname.endsWith('wikipedia.org')) {
+  // The host itself or a subdomain of it: a bare suffix match also lets in
+  // look-alikes such as evilwikimedia.org.
+  const host = parsedUrl.hostname;
+  const isWikiHost = (domain) => host === domain || host.endsWith('.' + domain);
+  if (!isWikiHost('wikimedia.org') && !isWikiHost('wikipedia.org')) {
     return jsonError('imageUrl must be from wikimedia.org or wikipedia.org', 403);
   }
 
@@ -819,7 +885,7 @@ async function handleAdminSaveDisplayName(request, env) {
 // ─── Atomic commit: FFCGame item label update ────────────────────────────────
 
 async function atomicFFCLabelCommit(env, itemId, newLabel) {
-  const refData    = await gh(env, 'GET', `git/ref/heads/${env.GITHUB_BRANCH || 'main'}`);
+  const refData    = await gh(env, 'GET', `git/ref/heads/${branchOf(env)}`);
   const headSha    = refData.object.sha;
   const commitData = await gh(env, 'GET', `git/commits/${headSha}`);
   const treeSha    = commitData.tree.sha;
@@ -846,7 +912,7 @@ async function atomicFFCLabelCommit(env, itemId, newLabel) {
     tree:    newTree.sha,
     parents: [headSha],
   });
-  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${env.GITHUB_BRANCH || 'main'}`, { sha: newCommit.sha, force: false });
+  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${branchOf(env)}`, { sha: newCommit.sha, force: false });
   if (refRes.status === 422) throw new Error('CONFLICT');
   if (!refRes.ok) throw new Error(`ref update: ${refRes.status}`);
 }
@@ -854,7 +920,7 @@ async function atomicFFCLabelCommit(env, itemId, newLabel) {
 // ─── Atomic commit: FamousPersonGame person rename ───────────────────────────
 
 async function atomicFPGRenamePersonCommit(env, currentName, newName) {
-  const refData    = await gh(env, 'GET', `git/ref/heads/${env.GITHUB_BRANCH || 'main'}`);
+  const refData    = await gh(env, 'GET', `git/ref/heads/${branchOf(env)}`);
   const headSha    = refData.object.sha;
   const commitData = await gh(env, 'GET', `git/commits/${headSha}`);
   const treeSha    = commitData.tree.sha;
@@ -881,7 +947,7 @@ async function atomicFPGRenamePersonCommit(env, currentName, newName) {
     tree:    newTree.sha,
     parents: [headSha],
   });
-  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${env.GITHUB_BRANCH || 'main'}`, { sha: newCommit.sha, force: false });
+  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${branchOf(env)}`, { sha: newCommit.sha, force: false });
   if (refRes.status === 422) throw new Error('CONFLICT');
   if (!refRes.ok) throw new Error(`ref update: ${refRes.status}`);
 }
@@ -892,7 +958,7 @@ async function atomicFPGRenamePersonCommit(env, currentName, newName) {
 // actually changes*. Replacing an existing portrait (img field already correct)
 // is a no-op here → no commit, no deploy, instant. Returns { changed }.
 async function commitFPGMeta(env, { personName, personMeta, localPath }) {
-  const branch = env.GITHUB_BRANCH || 'main';
+  const branch = branchOf(env);
 
   const htmlFile = await gh(env, 'GET', 'contents/famous-person/index.html');
   const htmlNow  = base64ToUtf8(htmlFile.content.replace(/\s/g, ''));
@@ -937,7 +1003,7 @@ async function commitFPGMetaWithRetry(env, args) {
 // ─── Atomic commit: FamousPersonGame image remove ────────────────────────────
 
 async function atomicFPGRemoveCommit(env, personName, repoPath) {
-  const refData    = await gh(env, 'GET', `git/ref/heads/${env.GITHUB_BRANCH || 'main'}`);
+  const refData    = await gh(env, 'GET', `git/ref/heads/${branchOf(env)}`);
   const headSha    = refData.object.sha;
   const commitData = await gh(env, 'GET', `git/commits/${headSha}`);
   const treeSha    = commitData.tree.sha;
@@ -966,7 +1032,7 @@ async function atomicFPGRemoveCommit(env, personName, repoPath) {
     parents: [headSha],
   });
 
-  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${env.GITHUB_BRANCH || 'main'}`, { sha: newCommit.sha, force: false });
+  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${branchOf(env)}`, { sha: newCommit.sha, force: false });
   if (refRes.status === 422) throw new Error('CONFLICT');
   if (!refRes.ok) throw new Error(`ref update: ${refRes.status}`);
 }
@@ -1125,7 +1191,7 @@ async function finalLibraryDocuments(state) {
  * @param {function} plan `(state) => { message, documents, blobs, removeRepoPaths, ...result }`
  */
 async function commitLibraryChange(env, plan) {
-  const branch = env.GITHUB_BRANCH || 'main';
+  const branch = branchOf(env);
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const refData    = await gh(env, 'GET', `git/ref/heads/${branch}`);
@@ -1258,7 +1324,7 @@ async function atomicTopicRenameCommit(env, game, fromFolder, toFolder, action) 
   const manifestRepoPath = `${gameFolder(game)}/manifest.json`;
 
   // 1. Get HEAD
-  const refData    = await gh(env, 'GET', `git/ref/heads/${env.GITHUB_BRANCH || 'main'}`);
+  const refData    = await gh(env, 'GET', `git/ref/heads/${branchOf(env)}`);
   const headSha    = refData.object.sha;
   const commitData = await gh(env, 'GET', `git/commits/${headSha}`);
   const treeSha    = commitData.tree.sha;
@@ -1343,7 +1409,7 @@ async function atomicTopicRenameCommit(env, game, fromFolder, toFolder, action) 
     parents: [headSha],
   });
 
-  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${env.GITHUB_BRANCH || 'main'}`, { sha: newCommit.sha, force: false });
+  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${branchOf(env)}`, { sha: newCommit.sha, force: false });
   if (refRes.status === 422) throw new Error('CONFLICT');
   if (!refRes.ok) throw new Error(`ref update: ${refRes.status}`);
 }
@@ -1454,7 +1520,7 @@ async function handleFFCRemoveImage(request, env) {
 // ─── Atomic commit: FFCGame items.json save ───────────────────────────────────
 
 async function atomicFFCSaveCommit(env, itemsObj) {
-  const refData    = await gh(env, 'GET', `git/ref/heads/${env.GITHUB_BRANCH || 'main'}`);
+  const refData    = await gh(env, 'GET', `git/ref/heads/${branchOf(env)}`);
   const headSha    = refData.object.sha;
   const commitData = await gh(env, 'GET', `git/commits/${headSha}`);
   const treeSha    = commitData.tree.sha;
@@ -1475,7 +1541,7 @@ async function atomicFFCSaveCommit(env, itemsObj) {
     parents: [headSha],
   });
 
-  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${env.GITHUB_BRANCH || 'main'}`, { sha: newCommit.sha, force: false });
+  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${branchOf(env)}`, { sha: newCommit.sha, force: false });
   if (refRes.status === 422) throw new Error('CONFLICT');
   if (!refRes.ok) throw new Error(`ref update: ${refRes.status}`);
 }
@@ -1483,7 +1549,7 @@ async function atomicFFCSaveCommit(env, itemsObj) {
 // ─── Atomic commit: FFCGame image save ────────────────────────────────────────
 
 async function atomicFFCImageCommit(env, repoPath, imgBytes, filename) {
-  const refData    = await gh(env, 'GET', `git/ref/heads/${env.GITHUB_BRANCH || 'main'}`);
+  const refData    = await gh(env, 'GET', `git/ref/heads/${branchOf(env)}`);
   const headSha    = refData.object.sha;
   const commitData = await gh(env, 'GET', `git/commits/${headSha}`);
   const treeSha    = commitData.tree.sha;
@@ -1503,7 +1569,7 @@ async function atomicFFCImageCommit(env, repoPath, imgBytes, filename) {
     parents: [headSha],
   });
 
-  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${env.GITHUB_BRANCH || 'main'}`, { sha: newCommit.sha, force: false });
+  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${branchOf(env)}`, { sha: newCommit.sha, force: false });
   if (refRes.status === 422) throw new Error('CONFLICT');
   if (!refRes.ok) throw new Error(`ref update: ${refRes.status}`);
 }
@@ -1511,7 +1577,7 @@ async function atomicFFCImageCommit(env, repoPath, imgBytes, filename) {
 // ─── Atomic commit: FFCGame image remove ─────────────────────────────────────
 
 async function atomicFFCImageRemoveCommit(env, repoPath) {
-  const refData    = await gh(env, 'GET', `git/ref/heads/${env.GITHUB_BRANCH || 'main'}`);
+  const refData    = await gh(env, 'GET', `git/ref/heads/${branchOf(env)}`);
   const headSha    = refData.object.sha;
   const commitData = await gh(env, 'GET', `git/commits/${headSha}`);
   const treeSha    = commitData.tree.sha;
@@ -1526,7 +1592,7 @@ async function atomicFFCImageRemoveCommit(env, repoPath) {
     parents: [headSha],
   });
 
-  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${env.GITHUB_BRANCH || 'main'}`, { sha: newCommit.sha, force: false });
+  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${branchOf(env)}`, { sha: newCommit.sha, force: false });
   if (refRes.status === 422) throw new Error('CONFLICT');
   if (!refRes.ok) throw new Error(`ref update: ${refRes.status}`);
 }
@@ -1662,7 +1728,7 @@ async function handleSeqSaveSymbols(request, env) {
 }
 
 async function atomicSeqSaveCommit(env, symObj) {
-  const refData    = await gh(env, 'GET', `git/ref/heads/${env.GITHUB_BRANCH || 'main'}`);
+  const refData    = await gh(env, 'GET', `git/ref/heads/${branchOf(env)}`);
   const headSha    = refData.object.sha;
   const commitData = await gh(env, 'GET', `git/commits/${headSha}`);
   const treeSha    = commitData.tree.sha;
@@ -1683,13 +1749,13 @@ async function atomicSeqSaveCommit(env, symObj) {
     parents: [headSha],
   });
 
-  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${env.GITHUB_BRANCH || 'main'}`, { sha: newCommit.sha, force: false });
+  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${branchOf(env)}`, { sha: newCommit.sha, force: false });
   if (refRes.status === 422) throw new Error('CONFLICT');
   if (!refRes.ok) throw new Error(`ref update: ${refRes.status}`);
 }
 
 async function atomicIVSaveCommit(env, itemsObj) {
-  const refData    = await gh(env, 'GET', `git/ref/heads/${env.GITHUB_BRANCH || 'main'}`);
+  const refData    = await gh(env, 'GET', `git/ref/heads/${branchOf(env)}`);
   const headSha    = refData.object.sha;
   const commitData = await gh(env, 'GET', `git/commits/${headSha}`);
   const treeSha    = commitData.tree.sha;
@@ -1710,7 +1776,7 @@ async function atomicIVSaveCommit(env, itemsObj) {
     parents: [headSha],
   });
 
-  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${env.GITHUB_BRANCH || 'main'}`, { sha: newCommit.sha, force: false });
+  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${branchOf(env)}`, { sha: newCommit.sha, force: false });
   if (refRes.status === 422) throw new Error('CONFLICT');
   if (!refRes.ok) throw new Error(`ref update: ${refRes.status}`);
 }
@@ -1718,7 +1784,7 @@ async function atomicIVSaveCommit(env, itemsObj) {
 // ─── Atomic commit: Intraverbal image save ────────────────────────────────────
 
 async function atomicIVImageCommit(env, repoPath, imgBytes, filename) {
-  const refData    = await gh(env, 'GET', `git/ref/heads/${env.GITHUB_BRANCH || 'main'}`);
+  const refData    = await gh(env, 'GET', `git/ref/heads/${branchOf(env)}`);
   const headSha    = refData.object.sha;
   const commitData = await gh(env, 'GET', `git/commits/${headSha}`);
   const treeSha    = commitData.tree.sha;
@@ -1738,7 +1804,7 @@ async function atomicIVImageCommit(env, repoPath, imgBytes, filename) {
     parents: [headSha],
   });
 
-  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${env.GITHUB_BRANCH || 'main'}`, { sha: newCommit.sha, force: false });
+  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${branchOf(env)}`, { sha: newCommit.sha, force: false });
   if (refRes.status === 422) throw new Error('CONFLICT');
   if (!refRes.ok) throw new Error(`ref update: ${refRes.status}`);
 }
@@ -1746,7 +1812,7 @@ async function atomicIVImageCommit(env, repoPath, imgBytes, filename) {
 // ─── Atomic commit: Intraverbal image remove ──────────────────────────────────
 
 async function atomicIVImageRemoveCommit(env, repoPath) {
-  const refData    = await gh(env, 'GET', `git/ref/heads/${env.GITHUB_BRANCH || 'main'}`);
+  const refData    = await gh(env, 'GET', `git/ref/heads/${branchOf(env)}`);
   const headSha    = refData.object.sha;
   const commitData = await gh(env, 'GET', `git/commits/${headSha}`);
   const treeSha    = commitData.tree.sha;
@@ -1761,7 +1827,7 @@ async function atomicIVImageRemoveCommit(env, repoPath) {
     parents: [headSha],
   });
 
-  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${env.GITHUB_BRANCH || 'main'}`, { sha: newCommit.sha, force: false });
+  const refRes = await ghRaw(env, 'PATCH', `git/refs/heads/${branchOf(env)}`, { sha: newCommit.sha, force: false });
   if (refRes.status === 422) throw new Error('CONFLICT');
   if (!refRes.ok) throw new Error(`ref update: ${refRes.status}`);
 }
@@ -1818,7 +1884,7 @@ async function handleAdminBatch(request, env) {
 }
 
 async function executeBatch(env, operations) {
-  const BRANCH = env.GITHUB_BRANCH || 'main';
+  const BRANCH = branchOf(env);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // Phase 1: resolve images + create git blobs, capped at a few at a time. Firing
@@ -2479,7 +2545,7 @@ function rccNormalizeFacts(arr) {
 }
 
 async function atomicRccSaveCommit(env, rosterObj, message) {
-  const branch     = env.GITHUB_BRANCH || 'main';
+  const branch     = branchOf(env);
   const refData    = await gh(env, 'GET', `git/ref/heads/${branch}`);
   const headSha    = refData.object.sha;
   const commitData = await gh(env, 'GET', `git/commits/${headSha}`);
@@ -2669,7 +2735,7 @@ async function gh(env, method, path, body) {
   }
   let url = ghUrl(env, path);
   if (method === 'GET' && path.startsWith('contents/')) {
-    url += `?ref=${encodeURIComponent(env.GITHUB_BRANCH || 'main')}`;
+    url += `?ref=${encodeURIComponent(branchOf(env))}`;
   }
   const res = await fetch(url, {
     method,

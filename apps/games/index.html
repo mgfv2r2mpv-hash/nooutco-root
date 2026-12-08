@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="tailwind.css">
   <link rel="stylesheet" href="/assets/nav-bar.css">
   <script src="/assets/nav-bar.js" defer></script>
+  <script src="/admin-auth.js"></script>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <script type='text/javascript' src='https://storage.ko-fi.com/cdn/widget/Widget_2.js'></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -473,7 +475,7 @@
 </div>
 
 <script>
-/* ── Admin-gear (original server-ping logic, unchanged) ──────────────── */
+/* ── Game Master login (admin-auth.js: /api/admin/auth with Turnstile) ── */
 (function () {
   const overlay   = document.getElementById('gm-overlay');
   const loginBody = document.getElementById('gm-login-body');
@@ -481,10 +483,7 @@
   const pwInput   = document.getElementById('gm-pw');
   const errEl     = document.getElementById('gm-modal-err');
 
-  function isAdmin() {
-    const t = localStorage.getItem('admin_token') || '';
-    return /^[0-9a-f]{64}$/.test(t);
-  }
+  function isAdmin() { return window.NoocAdminAuth.isLoggedIn(); }
   function openModal() {
     if (isAdmin()) {
       loginBody.style.display = 'none';
@@ -508,40 +507,20 @@
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
   document.getElementById('gm-page-btn').addEventListener('click', () => { window.location.assign('./GM/'); });
   document.getElementById('gm-signout-btn').addEventListener('click', () => {
-    localStorage.removeItem('admin_token'); emitAuth(); closeModal();
+    window.NoocAdminAuth.clear(); emitAuth(); closeModal();
   });
 
-  async function sha256Hex(str) {
-    const buf    = new TextEncoder().encode(str);
-    const digest = await crypto.subtle.digest('SHA-256', buf);
-    return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
-  }
-  async function tryUnlock() {
-    const pw = pwInput.value;
-    errEl.textContent = '';
-    if (!pw) { errEl.textContent = 'Enter a password.'; return; }
-    const hash = await sha256Hex(pw);
-    try {
-      const res = await fetch('/api/admin/ping', {
-        method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + hash }
-      });
-      if (res.ok) {
-        localStorage.setItem('admin_token', hash);
-        emitAuth();
-        closeModal();
-        setTimeout(openModal, 50);
-      } else {
-        errEl.textContent = 'Incorrect password.';
-        pwInput.value = '';
-        pwInput.focus();
-      }
-    } catch {
-      errEl.textContent = 'Network error - please try again.';
-    }
-  }
-  document.getElementById('gm-go').addEventListener('click', tryUnlock);
-  pwInput.addEventListener('keydown', e => { if (e.key === 'Enter') tryUnlock(); });
+  window.NoocAdminAuth.bindLoginForm({
+    input: pwInput,
+    button: document.getElementById('gm-go'),
+    error: errEl,
+    emptyMessage: 'Enter a password.',
+    onSuccess: function () {
+      emitAuth();
+      closeModal();
+      setTimeout(openModal, 50);
+    },
+  });
   emitAuth();
 })();
 

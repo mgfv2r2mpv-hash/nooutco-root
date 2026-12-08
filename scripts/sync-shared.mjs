@@ -39,6 +39,10 @@ const files = [
   // Worker source - bundled into _worker.js (tools + games only).
   { src: "worker/helpers.js", dst: "shared/helpers.js", apps: ["tools", "games"] },
   { src: "worker/suggest.js", dst: "shared/suggest.js", apps: ["tools", "games"] },
+
+  // Admin login tokens (DEV-27) - bundled into the games Worker (worker.js) and
+  // apex's _worker.js. apex/shared/ is .assetsignore'd like the others.
+  { src: "worker/admin-token.js", dst: "shared/admin-token.js", apps: ["games", "apex"] },
 ];
 
 let written = 0;

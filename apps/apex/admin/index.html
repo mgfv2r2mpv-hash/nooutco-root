@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/assets/nav-bar.css">
   <script src="/assets/nav-bar.js" defer></script>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -154,11 +155,12 @@
       <label class="form-label" for="secretInput">Admin Secret</label>
       <input type="password" id="secretInput" placeholder="Enter admin password" autocomplete="current-password">
     </div>
+    <div id="turnstileBox" class="form-row"></div>
     <div class="btn-row" style="margin-top:0">
       <button class="btn btn-primary" id="unlockBtn">Unlock</button>
       <a class="btn btn-secondary" href="/">← Back</a>
     </div>
-    <p class="auth-error" id="authError" hidden>Incorrect secret - please try again.</p>
+    <p class="auth-error" id="authError" hidden></p>
   </div>
 </div>
 
@@ -237,39 +239,111 @@
 </div>
 
 <script>
-const ADMIN_SECRET_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
-let adminSecret = '';
+// The login token from /api/admin/auth, kept in memory only: a reload signs out.
+let adminToken = '';
 let allCards = [];
 let lastEnhancement = null;
 
-/* ── Auth ──────────────────────────────────────────────────────────── */
-async function sha256Hex(str) {
-  const buf = new TextEncoder().encode(str);
-  const digest = await crypto.subtle.digest('SHA-256', buf);
-  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+/* ── Auth: /api/admin/auth with a Turnstile check (DEV-27) ──────────── */
+// Turnstile site keys are public. Empty until the apex widget exists (DEV-27
+// step 0); with no key the login posts without a token and the worker refuses
+// it, so nothing opens. A test may set window.NOOC_TURNSTILE_SITEKEY first.
+const APEX_TURNSTILE_SITEKEY = '';
+const MSG_EMPTY = 'Enter the admin password.';
+const MSG_CHECK_PENDING = 'Verification check not complete.';
+const MSG_CHECK_UNAVAILABLE = 'Verification check did not load. Reload the page.';
+
+function showAuthError(msg) {
+  const el = document.getElementById('authError');
+  el.textContent = msg;
+  el.hidden = false;
+}
+
+const turnstileGate = (function () {
+  const key = typeof window.NOOC_TURNSTILE_SITEKEY === 'string' ? window.NOOC_TURNSTILE_SITEKEY : APEX_TURNSTILE_SITEKEY;
+  let current = '';
+  let widgetId = null;
+  if (!key) return { required: false, token: () => '', reset: () => {} };
+  (function render(triesLeft) {
+    if (!window.turnstile || !window.turnstile.render) {
+      if (triesLeft > 0) { setTimeout(() => render(triesLeft - 1), 200); return; }
+      showAuthError(MSG_CHECK_UNAVAILABLE);
+      return;
+    }
+    try {
+      widgetId = window.turnstile.render(document.getElementById('turnstileBox'), {
+        sitekey: key,
+        callback: (t) => { current = t; },
+        'expired-callback': () => { current = ''; },
+        'error-callback': () => { current = ''; },
+      });
+    } catch {
+      showAuthError(MSG_CHECK_UNAVAILABLE);
+    }
+  })(25);
+  return {
+    required: true,
+    token: () => current,
+    reset: () => {
+      current = '';
+      if (window.turnstile && widgetId !== null) { try { window.turnstile.reset(widgetId); } catch {} }
+    },
+  };
+})();
+
+function showGate(msg) {
+  adminToken = '';
+  document.getElementById('adminPanel').hidden = true;
+  document.getElementById('authGate').hidden = false;
+  if (msg) showAuthError(msg);
 }
 
 document.getElementById('unlockBtn').addEventListener('click', tryUnlock);
 document.getElementById('secretInput').addEventListener('keydown', e => { if (e.key === 'Enter') tryUnlock(); });
 
+let unlocking = false;
 async function tryUnlock() {
-  const input = document.getElementById('secretInput').value;
-  if (!input) return;
-  const hash = await sha256Hex(input.trim());
-  if (hash !== ADMIN_SECRET_HASH) {
-    document.getElementById('authError').hidden = false;
-    document.getElementById('secretInput').value = '';
-    document.getElementById('secretInput').focus();
+  if (unlocking) return;
+  const input = document.getElementById('secretInput');
+  document.getElementById('authError').hidden = true;
+  if (!input.value) { showAuthError(MSG_EMPTY); return; }
+  if (turnstileGate.required && !turnstileGate.token()) { showAuthError(MSG_CHECK_PENDING); return; }
+  unlocking = true;
+  let res = null;
+  let data = {};
+  try {
+    res = await fetch('/api/admin/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: input.value, turnstileToken: turnstileGate.token() }),
+    });
+    data = await res.json().catch(() => ({}));
+  } catch {
+    res = null;
+  }
+  unlocking = false;
+  turnstileGate.reset(); // a token is single-use, pass or fail
+  input.value = '';
+  if (!res || !res.ok || typeof data.token !== 'string') {
+    showAuthError(res ? (data.error || 'Login failed.') : 'Network error - please try again.');
+    input.focus();
     return;
   }
-  adminSecret = input.trim();
+  adminToken = data.token;
   document.getElementById('authGate').hidden = true;
   document.getElementById('adminPanel').hidden = false;
   loadAdminData();
 }
 
 function adminHeaders() {
-  return { 'Content-Type': 'application/json', 'X-Admin-Secret': adminSecret };
+  return { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + adminToken };
+}
+
+// An admin call. A 401 means the login has expired: back to the gate.
+async function adminFetch(url, opts) {
+  const res = await fetch(url, opts);
+  if (res.status === 401) showGate('Session expired. Sign in again.');
+  return res;
 }
 
 /* ── Card management ────────────────────────────────────────────────── */
@@ -323,7 +397,7 @@ function populateFeatureSelect() {
 
 async function setCardStatus(cardId, status) {
   try {
-    const res = await fetch('/api/admin/card-status', {
+    const res = await adminFetch('/api/admin/card-status', {
       method: 'POST', headers: adminHeaders(),
       body: JSON.stringify({ cardId, status }),
     });
@@ -335,7 +409,7 @@ async function setCardStatus(cardId, status) {
 async function resetVotes(cardId, title) {
   if (!confirm(`Reset all votes for "${title}"? This cannot be undone.`)) return;
   try {
-    const res = await fetch('/api/admin/reset-votes', {
+    const res = await adminFetch('/api/admin/reset-votes', {
       method: 'POST', headers: adminHeaders(),
       body: JSON.stringify({ cardId }),
     });
@@ -364,7 +438,7 @@ document.getElementById('generatePromptBtn').addEventListener('click', async () 
   btn.disabled = true;
 
   try {
-    const res = await fetch('/api/admin/feature-starter', {
+    const res = await adminFetch('/api/admin/feature-starter', {
       method: 'POST', headers: adminHeaders(),
       body: JSON.stringify({ cardId: cardId || undefined, freeform: freeform || undefined }),
     });
@@ -413,7 +487,7 @@ document.getElementById('analyzeBtn').addEventListener('click', async () => {
   btn.disabled = true;
 
   try {
-    const res = await fetch('/api/admin/new-enhancement', {
+    const res = await adminFetch('/api/admin/new-enhancement', {
       method: 'POST', headers: adminHeaders(),
       body: JSON.stringify({ input }),
     });
@@ -477,7 +551,7 @@ document.getElementById('publishCardBtn').addEventListener('click', async () => 
   btn.textContent = 'Publishing…';
 
   try {
-    const res = await fetch('/api/admin/publish-card', {
+    const res = await adminFetch('/api/admin/publish-card', {
       method: 'POST', headers: adminHeaders(),
       body: JSON.stringify(lastEnhancement),
     });
