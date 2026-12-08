@@ -19,11 +19,19 @@ on:
     branches: [main, dev]
     paths:
       - 'apps/games/**'
+      # The admin login specs (DEV-27) also drive apex's worker and admin page.
+      - 'apps/apex/_worker.js'
+      - 'apps/apex/admin/**'
+      - 'apps/apex/shared/**'
       - '.github/workflows/games-test.yml'
   pull_request:
     branches: [main, dev]
     paths:
       - 'apps/games/**'
+      # The admin login specs (DEV-27) also drive apex's worker and admin page.
+      - 'apps/apex/_worker.js'
+      - 'apps/apex/admin/**'
+      - 'apps/apex/shared/**'
       - '.github/workflows/games-test.yml'
 
 defaults:
