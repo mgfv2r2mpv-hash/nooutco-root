@@ -74,7 +74,7 @@ test.describe('on the page', () => {
       const out = await page.evaluate(() => {
         const s = window.NotesGate._scrub;
         const before = s.detectNames('mom said kaelen came along');
-        window.NotesGate.nonPii.saveTerm('kaelen');
+        localStorage.setItem('noaba.nonpii.v3', JSON.stringify([{ term: 'kaelen' }]));
         const after = s.detectNames('mom said kaelen came along');
         return { loaded: s.hasEnglishWords(), before, after };
       });

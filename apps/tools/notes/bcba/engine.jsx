@@ -1899,6 +1899,66 @@ function App() {
   const collectFreeText = () =>
     tool.inputs.filter((f) => f.type === "textarea").map((f) => S.values[f.id] || "").join("\n");
 
+  /* THE INTAKE, FIELD BY FIELD, for the page clears (DEV-110 Rev 2). A clear
+     is anchored to the field it was tapped in, so a scrub of the intake hands
+     each field over on its own rather than the joined text. */
+  const intakeFields = () => {
+    const out = {};
+    tool.inputs.filter((f) => f.type === "textarea").forEach((f) => { out[f.id] = S.values[f.id] || ""; });
+    return out;
+  };
+
+  /* THE DOCUMENT a clear belongs to: one note of one tool. The number steps on
+     Clear, so a clear never reaches the next client's note, and a tool switch
+     reads another tool's document. Regenerate keeps it: same intake. */
+  const [noteNos, setNoteNos] = React.useState({});
+  const clearDoc = tool.id + "#" + (noteNos[tool.id] || 0);
+  React.useEffect(() => { if (window.NotesClears) NotesClears.setDoc(clearDoc); }, [clearDoc]);
+
+  /* What notes-clears.js asks the page: which textarea is intake, what the
+     intake says (a role cue in any field beats a clear), and whether the
+     conversation already carries a word. Read through a ref so the answers are
+     this render's, not the render that registered them. */
+  const clearCtxRef = React.useRef(null);
+  clearCtxRef.current = {
+    fieldKeyOf: (ta) => {
+      const f = tool.inputs.find((x) => x.type === "textarea" && ta && ta.id === "field-" + x.id);
+      return f ? f.id : (window.NotesClears ? NotesClears.BOX : "box");
+    },
+    intakeTexts: intakeFields,
+    conversationHas: (word) => {
+      let re;
+      try { re = new RegExp("\\b" + String(word).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b"); } catch (e) { return false; }
+      return re.test(JSON.stringify(S.conversation || []));
+    },
+  };
+  React.useEffect(() => {
+    if (!window.NotesClears) return;
+    NotesClears.setContext({
+      fieldKeyOf: (ta) => clearCtxRef.current.fieldKeyOf(ta),
+      intakeTexts: () => clearCtxRef.current.intakeTexts(),
+      conversationHas: (w) => clearCtxRef.current.conversationHas(w),
+    });
+  }, []);
+
+  /* A TICK AFTER GENERATE. The held intake (pendingValues) was scrubbed with
+     the clears as they stood, so a word ticked back to a name since then would
+     still go out as typed in the draft call or the next triage round. A tick
+     marks it stale and freshPending() scrubs it again from the typed values.
+     So does every clear being dropped at once (a different sign-in, a page
+     restored from the back-forward cache). */
+  const pendingStaleRef = React.useRef(false);
+  React.useEffect(() => {
+    const onClear = (e) => { if (e && e.detail && e.detail.name) pendingStaleRef.current = true; };
+    const onReset = () => { pendingStaleRef.current = true; };
+    window.addEventListener("notes-page-clear", onClear);
+    window.addEventListener("notes-clears-reset", onReset);
+    return () => {
+      window.removeEventListener("notes-page-clear", onClear);
+      window.removeEventListener("notes-clears-reset", onReset);
+    };
+  }, []);
+
   /* ONE NOTE TEACHES ONCE, however many Copy buttons get pressed.
      His ruling on 2026-09-03: "one note should teach the style store once, not
      once per Copy."
@@ -2213,22 +2273,22 @@ function App() {
      not inherit the last note's words. Every later turn on the same note carries
      over. NotesScrub.review is given what is already issued so its numbering
      continues rather than minting a second [[T1]] for a different word. */
-  const scrubGate = async (freeText, opts) => {
+  /* `input` is the intake as fields (intakeFields()), or the text of a box
+     that is not the intake: a revision, an answer, an ask. Either way the page
+     clears are swapped out before the review reads it, so a cleared word mints
+     no token and is not counted as masked (NotesScrub.keepingClears). */
+  const scrubGate = async (input, opts) => {
     const carryOver = !!(opts && opts.carryOver);
     if (!(await NotesScrub.acknowledge())) return null;
     const prior = carryOver ? scrubMapRef.current : [];
-    /* `newNote` is carryOver read the other way round, and it is passed rather
-       than derived because the scrubber can only derive it from an empty map,
-       and a fresh draft of a note with no detectable name in it also has one.
-       It ticks the screen list's note counter, which is what that list expires
-       in. `tool` goes with it so the screen counts are attributable without any
-       word of the note being attached to them. */
-    const review = await NotesScrub.review({
-      freeText,
+    const isBox = typeof input === "string";
+    const fields = isBox ? { box: input } : (input || {});
+    const review = await NotesScrub.keepingClears(fields, (swapped) => NotesScrub.review({
+      freeText: Object.keys(swapped).map((k) => swapped[k]).join("\n"),
       seen: prior,
-      newNote: !carryOver,
       tool: tool.id,
-    });
+      doc: clearDoc,
+    }), { box: isBox });
     if (review.cancelled) return null;
     const carried = carryOver ? NotesScrub.mergeMaps(prior, review.map) : review.map;
     scrubMapRef.current = carried;
@@ -2270,7 +2330,7 @@ function App() {
       // `about` quotes the note, so it goes out under the map with the note.
       // `text` is what they typed. sendAsks has already run it through the
       // scrub gate, so any new name in it is in the map by now.
-      asks: (opts.asks || []).map((a) => ({ ...a, about: out(a.about), text: NotesScrub.applyMap(String(a.text || ""), map) })),
+      asks: (opts.asks || []).map((a) => ({ ...a, about: out(a.about), text: boxApply(a.text, map) })),
     });
     if (!pass) return pass;
     return { ...pass, corrections: NotesScrub.restoreOutput(pass.corrections, scrubMapRef.current || []) };
@@ -2282,10 +2342,32 @@ function App() {
   // template word.
   const scrubValues = (map) => {
     const out = { ...S.values };
-    tool.inputs.forEach((f) => {
-      if (f.type === "textarea") out[f.id] = NotesScrub.applyMap(S.values[f.id] || "", map);
+    NotesScrub.keepingClears(intakeFields(), (swapped, restore) => {
+      Object.keys(swapped).forEach((id) => { out[id] = restore(NotesScrub.applyMap(swapped[id], map)); });
     });
     return out;
+  };
+
+  /* The map applied to text typed in a box that is not the intake, keeping the
+     clears made in such a box. */
+  const boxApply = (text, map) => NotesScrub.keepingClears(
+    { box: String(text || "") },
+    (swapped, restore) => restore(NotesScrub.applyMap(swapped.box, map)),
+    { box: true },
+  );
+
+  /* The held intake, scrubbed again if a word was ticked back to a name since
+     Generate (see pendingStaleRef). FALSE when that re-scrub was refused: the
+     held values still carry the word as typed, so the caller sends nothing
+     rather than falling back to them. */
+  const freshPending = async () => {
+    if (!pendingStaleRef.current || !S.pendingValues) return S.pendingValues;
+    const review = await scrubGate(intakeFields(), { carryOver: true });
+    if (!review) return false;
+    pendingStaleRef.current = false;
+    const values = scrubValues(scrubMapRef.current || []);
+    patchS({ pendingValues: values });
+    return values;
   };
 
   /* The learned style block is passed in rather than read from state, and is
@@ -3992,8 +4074,9 @@ function App() {
     // New generate, new tokens: the scrub below remints [CLIENT] for this
     // intake, so a word typed for the last note's [CLIENT] goes now.
     forgetPutBack();
-    const review = await scrubGate(collectFreeText());
+    const review = await scrubGate(intakeFields());
     if (!review) return;
+    pendingStaleRef.current = false;
     const scrubbed = scrubValues(review.map);
     /* A NEW PROCESS FROM THE RAW INTAKE, his ruling of 2026-10-02: "regenerate
        starts again with the raw input as a new process rather than continuing
@@ -4330,7 +4413,7 @@ function App() {
      one of the same length), so the word goes back out as the token the intake
      used. It also masks a name the intake carried that this scrub alone would
      have missed. */
-  const scrubAnswer = (text) => NotesScrub.applyMap(String(text || ""), scrubMapRef.current || []);
+  const scrubAnswer = (text) => boxApply(text, scrubMapRef.current || []);
 
   /* Picking one drops its alternatives. Dropping the one that stands leaves the
      question with NO answer, which is a state they are allowed to be in and is
@@ -4522,8 +4605,10 @@ function App() {
     // Anything they answered in an earlier round still counts. Dropping it
     // because they skipped the last question would throw away work they did.
     const answered = [S.triageAnswers, carried].filter((x) => x && x.trim()).join("\n\n");
+    const held = await freshPending();
+    if (held === false) return;
     patchS({ triageAnswers: "", triageRound: 0, answeredRounds: [], suggestState: {} });
-    draftNote(S.pendingValues || scrubValues([]), answered);
+    draftNote(held || scrubValues([]), answered);
   };
 
   /* ── Revisions ────────────────────────────────────────────────────────
@@ -4683,7 +4768,7 @@ function App() {
     if (!opts.scrubbed) {
       const review = await scrubGate(instruction, { carryOver: true });
       if (!review) return;
-      scrubbedInstruction = NotesScrub.applyMap(instruction, review.map);
+      scrubbedInstruction = boxApply(instruction, review.map);
     }
     const ann = annOverride === undefined ? S.annotation : annOverride;
     const section = ann ? tool.formSections.find((s) => sectionId(s) === ann.id) : null;
@@ -5048,7 +5133,7 @@ function App() {
     const wire = (s) => NotesScrub.applyMap(String(s || ""), map);
     const rows = sent.map((q) => ({ ...q, question: wire(q.question) }));
     const scrubbed = {};
-    sent.forEach((q, i) => { scrubbed[q.key] = wire(typed[i]); });
+    sent.forEach((q, i) => { scrubbed[q.key] = boxApply(typed[i], map); });
     const instruction = ExpertQuestions.instruction(rows, scrubbed);
     if (!instruction) return;
     audit("expert_questions_answered", { answered: sent.length, shown: expertQuestions.length });
@@ -5073,7 +5158,7 @@ function App() {
     const quoted = /^["\u201c]/.test(shown) ? shown : '"' + shown + '"';
     const instruction = "Place " + quoted + " from my notes where it belongs.";
     if (!(await scrubGate(instruction, { carryOver: true }))) return;
-    const scrubbed = NotesScrub.applyMap(instruction, scrubMapRef.current || []);
+    const scrubbed = boxApply(instruction, scrubMapRef.current || []);
     patchS((st) => (st.particulars
       ? { particulars: { ...st.particulars, unplaced: st.particulars.unplaced.filter((r) => r.key !== row.key) } }
       : {}));
@@ -5182,11 +5267,13 @@ function App() {
       // Ask again only while there is room, and only if something is genuinely
       // still missing. A round that comes back empty drafts immediately.
       if (round <= MAX_TRIAGE_ROUNDS) {
+        const held = await freshPending();
+        if (held === false) return;
         setLoading(true);
         let more = [];
         let readiness = null;
         try {
-          const triage = await runTriage(S.pendingValues, answered, round);
+          const triage = await runTriage(held, answered, round);
           more = triage.questions;
           readiness = triage.readiness;
         } catch (e) {
@@ -5208,8 +5295,10 @@ function App() {
           return;
         }
       }
+      const held = await freshPending();
+      if (held === false) return;
       patchS({ triageAnswers: "", triageRound: 0, answeredRounds: [], suggestState: {} });
-      await draftNote(S.pendingValues, answered);
+      await draftNote(held, answered);
       return;
     }
     if (!S.output) {
@@ -5668,7 +5757,7 @@ function App() {
     const review = await scrubGate(t.note, { carryOver: true });
     if (!review) return;
     const map = scrubMapRef.current || [];
-    const wire = (s) => NotesScrub.applyMap(String(s || ""), map);
+    const wire = (s) => boxApply(s, map);
     patchS({ ticketFiling: true });
     try {
       const res = await fetch(NotesGate.apiUrl("/api/admin/ticket"), {
@@ -5776,7 +5865,7 @@ function App() {
     // Carries over so pressing this mid-note cannot clobber the live map and
     // strand the tokens already sitting in the open draft. On a fresh page there
     // is nothing to carry and it behaves exactly as it did.
-    const review = await scrubGate(collectFreeText(), { carryOver: true });
+    const review = await scrubGate(intakeFields(), { carryOver: true });
     if (!review) return;
     patchS({ promptText: tool.buildLabeledPrompt(scrubValues(review.map)) });
     setCopiedPrompt(false);
@@ -5857,6 +5946,10 @@ function App() {
        be PERSISTED into the new note's ledger. Clearing all three is what makes
        "Clear drops the ledger" true rather than half true. */
     scrubMapRef.current = [];
+    /* A new intake is a new document: the page clears of this note go, and
+       the next note starts with none. */
+    if (window.NotesClears) NotesClears.dropDoc(clearDoc);
+    setNoteNos((prev) => ({ ...prev, [tool.id]: (prev[tool.id] || 0) + 1 }));
     setCopied(null);
     setCopiedPrompt(false);
     // Same reason the ref is cleared: the tokens it names no longer exist.

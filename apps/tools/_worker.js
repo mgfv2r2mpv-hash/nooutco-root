@@ -4,6 +4,10 @@ import { jsonRes, sha256Hex } from "./shared/helpers.js";
 import { handleSuggest } from "./shared/suggest.js";
 import { recordError, listErrors, errorFingerprint, errorRecordFields } from "./worker/error-record.js";
 import { checkedWhy, checkedReasons } from "./worker/change-claims.js";
+import {
+  NONPII_LIVE_KEY, NONPII_SUGGEST_KEY, NONPII_BODY_MAX,
+  addSuggestion, countMasked, maskedHashes, normalizeTerm,
+} from "./worker/nonpii-suggest.js";
 
 // Notes tools that can be scoped to a managed password.
 const NOTES_TOOLS = ["bt", "sup", "parent", "assess", "sap", "graphva"];
@@ -211,6 +215,11 @@ async function routeRequest(request, env, ctx) {
 
   if (url.pathname === "/api/nonpii") {
     return handleNonPii(request, env);
+  }
+
+  // Hashes of words that went out masked, counted against suggestions only.
+  if (url.pathname === "/api/nonpii/masked" && request.method === "POST") {
+    return handleNonPiiMasked(request, env, ctx);
   }
 
   if (url.pathname === "/api/error-report" && request.method === "POST") {
@@ -2159,60 +2168,98 @@ async function getPasswordRecord(kv, id) {
   return { active: !!metadata.active, tools: Array.isArray(metadata.tools) ? metadata.tools : [], supervisorEmail: metadata.supervisorEmail || "" };
 }
 
-// Certified-non-PII store - any authenticated user can read/add; admin can delete.
-// Stored as nonpii:v1 in the API_PASSWORDS KV namespace.
-async function handleNonPii(request, env) {
+// The live non-PII list and the suggestions that feed it (DEV-110 Rev 2).
+// GET: any signed-in page reads the live list, nonpii:v2, which only an admin
+// writes. POST: from ANY login, admin included, a word cleared on a note page
+// becomes a suggestion in nonpii-suggest:v1 and is not live until an admin
+// accepts it (the user's D1 ruling, 7 Dec). DELETE: admin only, on the live list.
+async function readCapped(request) {
+  const len = Number(request.headers.get("Content-Length") || 0);
+  if (len > NONPII_BODY_MAX) return { tooBig: true };
+  const text = await request.text();
+  if (new TextEncoder().encode(text).length > NONPII_BODY_MAX) return { tooBig: true };
+  try { return { body: JSON.parse(text) }; } catch { return { body: null }; }
+}
+
+async function signedIn(request, env) {
   const secret = (env.ADMIN_SECRET ?? "").trim();
   const auth = request.headers.get("Authorization") || "";
   const token = auth.replace(/^Bearer\s+/i, "");
-  const payload = secret ? await readToken(token, secret) : null;
+  return secret ? await readToken(token, secret) : null;
+}
+
+async function readList(kv, key) {
+  const raw = await kv.get(key);
+  const list = raw ? JSON.parse(raw) : [];
+  return Array.isArray(list) ? list : [];
+}
+
+async function handleNonPii(request, env) {
+  const payload = await signedIn(request, env);
   if (!payload) return jsonRes(401, { error: "Login required." });
   if (!env.API_PASSWORDS) return jsonRes(503, { error: "Storage not configured." });
   const kv = env.API_PASSWORDS;
-  const KV_KEY = "nonpii:v1";
 
-  if (request.method === "GET") {
-    const raw = await kv.get(KV_KEY);
-    const terms = raw ? JSON.parse(raw) : [];
-    return jsonRes(200, { terms });
-  }
+  try {
+    if (request.method === "GET") {
+      return jsonRes(200, { terms: await readList(kv, NONPII_LIVE_KEY) });
+    }
 
-  if (request.method === "POST") {
-    let body;
-    try { body = await request.json(); } catch { return jsonRes(400, { error: "Invalid body." }); }
-    const term = normalizeTerm(body.term);
-    if (!term) return jsonRes(400, { error: "Enter a term." });
-    // A tech certification no longer commits globally - it lands in a review queue
-    // (handleTermQueue) for the admin to approve. Only an admin add commits live here.
-    if (payload.role !== "admin") {
-      await enqueueTerms(kv, "nonpii-pending:v1", [term], "tech-cert");
+    if (request.method === "POST") {
+      const { tooBig, body } = await readCapped(request);
+      if (tooBig) return jsonRes(413, { error: "Too large." });
+      const term = normalizeTerm(body && body.term);
+      if (!term) return jsonRes(400, { error: "Enter a term." });
+      const res = addSuggestion(await readList(kv, NONPII_SUGGEST_KEY), term, await sha256Hex(term));
+      // A list at its cap drops a NEW word, and the Algorithm Lab says it is full.
+      if (!res.full) await kv.put(NONPII_SUGGEST_KEY, JSON.stringify(res.list));
       return jsonRes(200, { ok: true, queued: true });
     }
-    const raw = await kv.get(KV_KEY);
-    const terms = raw ? JSON.parse(raw) : [];
-    if (!terms.some((e) => e.term === term)) {
-      terms.push({ term, certifiedAt: body.certifiedAt || new Date().toISOString() });
-      await kv.put(KV_KEY, JSON.stringify(terms));
-    }
-    return jsonRes(200, { ok: true });
-  }
 
-  if (request.method === "DELETE") {
-    if (payload.role !== "admin") return jsonRes(403, { error: "Admin only." });
-    let body;
-    try { body = await request.json(); } catch { body = {}; }
-    const raw = await kv.get(KV_KEY);
-    const terms = raw ? JSON.parse(raw) : [];
-    if (body.term) {
-      const lc = body.term.toLowerCase().trim();
-      await kv.put(KV_KEY, JSON.stringify(terms.filter((e) => e.term !== lc)));
-    } else {
-      await kv.put(KV_KEY, JSON.stringify([]));
+    if (request.method === "DELETE") {
+      if (payload.role !== "admin") return jsonRes(403, { error: "Admin only." });
+      const { tooBig, body } = await readCapped(request);
+      if (tooBig) return jsonRes(413, { error: "Too large." });
+      // Clear all only on an explicit {}: a body that did not parse, or a term
+      // that is not a word, must never empty the live list.
+      const isObject = body && typeof body === "object" && !Array.isArray(body);
+      const clearAll = isObject && Object.keys(body).length === 0;
+      const term = isObject && typeof body.term === "string" ? body.term.toLowerCase().trim() : "";
+      if (!clearAll && !term) return jsonRes(400, { error: "A term, or {} to clear all." });
+      const terms = await readList(kv, NONPII_LIVE_KEY);
+      await kv.put(NONPII_LIVE_KEY, JSON.stringify(term ? terms.filter((e) => e.term !== term) : []));
+      return jsonRes(200, { ok: true });
     }
-    return jsonRes(200, { ok: true });
+  } catch {
+    // A fixed message: never the body, never the word.
+    return jsonRes(503, { error: "Storage unavailable." });
   }
 
   return jsonRes(405, { error: "Method not allowed." });
+}
+
+/* LEFT MASKED (y). The body is SHA-256 hashes only, 50 at most, and is treated
+   as if it held the words: no log line, no store, no error text that quotes it.
+   The reply goes out before the lookup, and the lookup and any write run in
+   waitUntil whether a hash matches or not, so neither the reply nor its timing
+   tells a page what is on the list. A hash that matches nothing is dropped. */
+async function handleNonPiiMasked(request, env, ctx) {
+  const payload = await signedIn(request, env);
+  if (!payload) return jsonRes(401, { error: "Login required." });
+  if (!env.API_PASSWORDS) return jsonRes(503, { error: "Storage not configured." });
+  const { tooBig, body } = await readCapped(request);
+  if (tooBig) return jsonRes(413, { error: "Too large." });
+  const hashes = maskedHashes(body);
+  if (!hashes) return jsonRes(400, { error: "Invalid body." });
+  const kv = env.API_PASSWORDS;
+  const work = (async () => {
+    try {
+      const res = countMasked(await readList(kv, NONPII_SUGGEST_KEY), hashes);
+      if (res.changed) await kv.put(NONPII_SUGGEST_KEY, JSON.stringify(res.list));
+    } catch { /* counts are approximate by design; nothing is logged */ }
+  })();
+  if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(work);
+  return jsonRes(200, { ok: true });
 }
 
 /* A TOOL ID THE WORKER DOES NOT KNOW IS REFUSED, NOT DROPPED.
@@ -3782,14 +3829,7 @@ function timingSafeEqual(a, b) {
   return diff === 0;
 }
 
-// Normalize a candidate term to a single lowercase word (letters, apostrophe, hyphen),
-// capped at 40 chars. Returns "" if nothing usable remains. Keeps stored terms as bare
-// name-vocabulary - no surrounding context ever survives this.
-function normalizeTerm(raw) {
-  if (typeof raw !== "string") return "";
-  const first = raw.trim().split(/\s+/)[0] || "";
-  return first.toLowerCase().replace(/[^a-z'-]/g, "").slice(0, 40);
-}
+// normalizeTerm comes from worker/nonpii-suggest.js, shared with the page rule.
 
 // Add terms to a pending review queue, deduped by term. A repeat bumps count/lastSeen
 // instead of adding a row, so the queue stays a vocabulary set, not an event log.
@@ -3815,7 +3855,7 @@ async function enqueueTerms(kv, key, terms, source) {
 
 // Commit a term to the appropriate LIVE list. "pii" -> force-detect (firstNames in
 // scrub-overrides, synced to clients via /api/scrub-config). "nonpii" -> the detection
-// exclusion whitelist (nonpii:v1).
+// exclusion whitelist (nonpii:v2, which only an admin writes).
 async function commitTerm(kv, list, term) {
   if (list === "pii") {
     const ovRaw = await kv.get("scrub-overrides:v1");
@@ -3823,11 +3863,9 @@ async function commitTerm(kv, list, term) {
     const firstNames = Array.from(new Set([...(ov.firstNames || []), term].filter(Boolean)));
     await kv.put("scrub-overrides:v1", JSON.stringify({ ...ov, firstNames }));
   } else {
-    const raw = await kv.get("nonpii:v1");
-    const terms = raw ? JSON.parse(raw) : [];
+    const terms = await readList(kv, NONPII_LIVE_KEY);
     if (!terms.some((e) => e.term === term)) {
-      terms.push({ term, certifiedAt: new Date().toISOString() });
-      await kv.put("nonpii:v1", JSON.stringify(terms));
+      await kv.put(NONPII_LIVE_KEY, JSON.stringify(terms.concat([{ term, certifiedAt: new Date().toISOString() }])));
     }
   }
 }
@@ -3840,9 +3878,8 @@ async function removeTerm(kv, list, term) {
     const firstNames = (ov.firstNames || []).filter((t) => t !== term);
     await kv.put("scrub-overrides:v1", JSON.stringify({ ...ov, firstNames }));
   } else {
-    const raw = await kv.get("nonpii:v1");
-    const terms = raw ? JSON.parse(raw) : [];
-    await kv.put("nonpii:v1", JSON.stringify(terms.filter((e) => e.term !== term)));
+    const terms = await readList(kv, NONPII_LIVE_KEY);
+    await kv.put(NONPII_LIVE_KEY, JSON.stringify(terms.filter((e) => e.term !== term)));
   }
 }
 
@@ -4006,6 +4043,8 @@ export const AUDIT_TYPES = new Set([
    so a modified client cannot put a word in these through a slug value. */
 export const AUDIT_INTEGER_KEYS = {
   triage_answers: ["accepted_as_is", "edited", "own_words", "not_refined", "round"],
+  // "Is this a name?" on a tapped word: three 0-or-1 counts, never the word.
+  phi_screen_answer: ["cleared", "confirmed", "document"],
 };
 
 export function sanitizeAuditEvent(raw) {
@@ -4687,7 +4726,7 @@ async function handleScrubReport(request, env) {
 }
 
 // Admin-only: review queue for tech-submitted candidate terms.
-// GET -> { piiPending, nonPiiPending }. POST { list, term, decision } approves (commit to
+// GET -> { piiPending, nonPiiSuggestions }. POST { list, term, decision } approves (commit to
 // live list) or rejects; either way the term leaves its pending queue.
 async function handleTermQueue(request, env) {
   const secret = (env.ADMIN_SECRET ?? "").trim();
@@ -4698,12 +4737,12 @@ async function handleTermQueue(request, env) {
   if (!env.API_PASSWORDS) return jsonRes(503, { error: "Storage not configured." });
   const kv = env.API_PASSWORDS;
   const PII_Q = "pii-pending:v1";
-  const NONPII_Q = "nonpii-pending:v1";
+  const NONPII_Q = NONPII_SUGGEST_KEY;
 
   if (request.method === "GET") {
     const piiPending = JSON.parse((await kv.get(PII_Q)) || "[]");
-    const nonPiiPending = JSON.parse((await kv.get(NONPII_Q)) || "[]");
-    return jsonRes(200, { piiPending, nonPiiPending });
+    const nonPiiSuggestions = await readList(kv, NONPII_Q);
+    return jsonRes(200, { piiPending, nonPiiSuggestions });
   }
 
   if (request.method === "POST") {
@@ -4772,12 +4811,12 @@ async function sendTermDigest(env) {
   if (!env.API_PASSWORDS) return;
   const kv = env.API_PASSWORDS;
   const piiPending = JSON.parse((await kv.get("pii-pending:v1")) || "[]");
-  const nonPiiPending = JSON.parse((await kv.get("nonpii-pending:v1")) || "[]");
+  const nonPiiSuggested = await readList(kv, NONPII_SUGGEST_KEY);
   const weekAgoMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
   const newThisWeek = (rows) =>
     rows.filter((e) => e.firstSeen && new Date(e.firstSeen).getTime() >= weekAgoMs).length;
   const piiNew = newThisWeek(piiPending);
-  const nonPiiNew = newThisWeek(nonPiiPending);
+  const nonPiiNew = newThisWeek(nonPiiSuggested);
 
   if (!env.RESEND_API_KEY || !env.SUGGEST_TO_EMAIL) return;
   const runDate = new Date().toISOString().slice(0, 10);
@@ -4793,15 +4832,15 @@ async function sendTermDigest(env) {
         "",
         "New submissions this week (last 7 days):",
         "  - PII candidates (names techs scrubbed): " + piiNew,
-        "  - Non-PII candidates (terms techs certified): " + nonPiiNew,
+        "  - Not-a-name suggestions (words cleared on note pages): " + nonPiiNew,
         "",
         "Total awaiting your review:",
         "  - PII queue: " + piiPending.length,
-        "  - Non-PII queue: " + nonPiiPending.length,
+        "  - Not-a-name suggestions waiting: " + nonPiiSuggested.length,
         "",
         "Counts only - the terms themselves are withheld from email by design.",
         "Review and approve/reject at:",
-        "https://tools.nooutco.me/admin → PII Terms / Non-PII Terms",
+        "https://tools.nooutco.me/admin → PII Terms / Algorithm Lab",
       ].join("\n"),
     }),
   }).catch(() => {});
@@ -5015,7 +5054,7 @@ export async function runScrubLearning(env) {
     }
   };
 
-  const nonPiiAll = await readJson("nonpii:v1", []);
+  const nonPiiAll = await readJson(NONPII_LIVE_KEY, []);
   const seen = await readJson(SCRUB_SEEN_KEY, []);
   const queue = await readJson("scrub-suggestions:v1", []);
   const ov = await readJson("scrub-overrides:v1", { stopwords: [], firstNames: [] });

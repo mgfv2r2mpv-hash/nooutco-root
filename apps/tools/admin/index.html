@@ -298,15 +298,6 @@
 
       <!-- ── Non-PII Terms tab ── -->
       <div id="tab-nonpii" class="tab-panel">
-        <div class="card pending-card" id="nonpiiPendingCard" style="display: none;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-            <h2 style="margin: 0;">Pending review - certified terms</h2>
-            <span class="pill on" id="nonpiiPendingCount">0</span>
-          </div>
-          <p class="muted" style="margin: 0 0 14px;">Terms technicians certified as <em>not</em> names.<br><strong>Approve</strong>: excluded from detection globally.<br><strong>Reject</strong>: discarded.<br>Approving weakens detection; approve only genuine non-names.</p>
-          <div id="nonpiiPendingRows"></div>
-        </div>
-
         <div class="card">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 10px; flex-wrap: wrap;">
             <h2 style="margin: 0;">Non-PII Terms</h2>
@@ -315,7 +306,7 @@
               <button id="clearNonPii" class="btn-danger">Clear all</button>
             </div>
           </div>
-          <p class="muted" style="margin: 0 0 14px;">Terms certified as not being person names. Permanently excluded from PHI detection.</p>
+          <p class="muted" style="margin: 0 0 14px;">Terms certified as not being person names. Excluded from PHI detection on every device, unless a role word is next to them.<br>Only an admin adds one: Add term here, or Accept in Algorithm Lab.</p>
           <table id="nonpiiTable">
             <thead><tr><th>Term</th><th>Certified at</th><th></th></tr></thead>
             <tbody id="nonpiiRows"></tbody>
@@ -402,6 +393,18 @@
 
       <!-- ── Algorithm Lab tab ── -->
       <div id="tab-alglab" class="tab-panel">
+        <!-- Words cleared as "not a name" on note pages (DEV-110 Rev 2). Not live
+             until accepted here; each word once, with both counts. -->
+        <div class="card" id="nonpiiSuggestCard">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <h2 style="margin: 0;">Not-a-name suggestions</h2>
+            <span class="pill on" id="nonpiiSuggestCount">0</span>
+          </div>
+          <p class="muted" style="margin: 0 0 14px;">Words cleared as not a name on a note page, counted once per note.<br><strong>Cleared</strong>: notes where it was cleared. <strong>Left masked</strong>: notes where it went out masked.<br><strong>Accept</strong>: excluded from detection on every device. <strong>Reject</strong>: the record is removed.</p>
+          <p class="muted hidden" id="nonpiiSuggestFull" style="margin: 0 0 10px;">The list is full at 500 words. A new word is dropped until one is decided.</p>
+          <div id="nonpiiSuggestRows"></div>
+          <p id="nonpiiSuggestEmpty" class="muted" style="margin: 4px 4px 0;">No suggestions waiting.</p>
+        </div>
         <div class="card" id="suggestionsCard" style="display: none;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
             <h2 style="margin: 0;">Pending Suggestions</h2>
@@ -572,7 +575,7 @@
           <p class="muted" style="margin: 0 0 12px;">What is waiting for a decision. Each row opens the tab where it is decided.<br>A dash means that queue could not be read, not that it is empty.</p>
           <div class="review-rows">
             <button class="btn-secondary" type="button" data-review="pii">Scrubbed names<span class="count-pill" data-review-count="pii">-</span></button>
-            <button class="btn-secondary" type="button" data-review="nonpii">Certified terms<span class="count-pill" data-review-count="nonpii">-</span></button>
+            <button class="btn-secondary" type="button" data-review="nonpii">Not-a-name suggestions<span class="count-pill" data-review-count="nonpii">-</span></button>
             <button class="btn-secondary" type="button" data-review="suggestions">Scrub suggestions<span class="count-pill" data-review-count="suggestions">-</span></button>
             <button class="btn-secondary" type="button" data-review="knowledge">Staged knowledge rules<span class="count-pill" data-review-count="knowledge">-</span></button>
           </div>
@@ -833,7 +836,7 @@
          decision that reloads its queue updates the count with it. A queue that
          cannot be read shows a dash, never a zero, because zero says "nothing
          waiting". */
-      var reviewTarget = { pii: "pii", nonpii: "nonpii", suggestions: "alglab", knowledge: "knowledge" };
+      var reviewTarget = { pii: "pii", nonpii: "alglab", suggestions: "alglab", knowledge: "knowledge" };
       var reviewCounts = {};
 
       // n is a count, or null when the queue could not be read.
@@ -1032,7 +1035,7 @@
       }
 
       document.getElementById("clearNonPii").addEventListener("click", function () {
-        if (confirm("Clear all certified non-PII terms? Clinicians will need to re-certify them.")) {
+        if (confirm("Clear all certified non-PII terms?")) {
           adminFetch("/api/nonpii", "DELETE", {}).then(loadNonPii).catch(function () {});
         }
       });
@@ -1061,16 +1064,55 @@
       function loadTermQueues() {
         adminFetch("/api/admin/term-queue").then(function (d) {
           renderPending("pii", d.piiPending || []);
-          renderPending("nonpii", d.nonPiiPending || []);
+          renderNonPiiSuggestions(d.nonPiiSuggestions || []);
           setReviewCount("pii", (d.piiPending || []).length);
-          setReviewCount("nonpii", (d.nonPiiPending || []).length);
+          setReviewCount("nonpii", (d.nonPiiSuggestions || []).length);
         }).catch(function () { setReviewCount("pii", null); setReviewCount("nonpii", null); });
       }
 
+      /* D4, still open: may an admin accept a word on FIRST_NAMES? One switch in
+         notes-gate.js answers it for this page and for detection alike. */
+      function blockedFirstName(term) {
+        var g = window.NotesGate;
+        if (!g || !g.nonPii || g.nonPii.mayExemptFirstName !== false) return false;
+        return !!(g._scrub && g._scrub.isFirstName && g._scrub.isFirstName(term));
+      }
+
+      function renderNonPiiSuggestions(rows) {
+        var rowsEl = document.getElementById("nonpiiSuggestRows");
+        document.getElementById("nonpiiSuggestCount").textContent = rows.length;
+        document.getElementById("nonpiiSuggestEmpty").classList.toggle("hidden", rows.length > 0);
+        document.getElementById("nonpiiSuggestFull").classList.toggle("hidden", rows.length < 500);
+        rowsEl.innerHTML = "";
+        rows.forEach(function (e) {
+          var row = document.createElement("div");
+          row.setAttribute("data-suggestion", e.term);
+          row.style.cssText = "display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid #eef2e6;";
+          var blocked = blockedFirstName(e.term);
+          row.innerHTML =
+            '<div style="flex:1;min-width:0;">' +
+              '<div style="font-weight:700;font-size:15px;">' + escapeHtml(e.term) + "</div>" +
+              '<div class="muted" style="margin-top:3px;font-size:12px;">' +
+                '<span data-count="cleared">cleared ' + (Number(e.cleared) || 0) + "</span> · " +
+                '<span data-count="masked">left masked ' + (Number(e.masked) || 0) + "</span> · " +
+                "last seen " + escapeHtml(e.lastSeen || "-") +
+              "</div>" +
+            "</div>" +
+            '<div class="row-actions" style="flex-shrink:0;align-items:center;">' +
+              (blocked ? '<span class="muted" style="font-size:12px;">on the first-names list</span>' : "") +
+              '<button class="btn-ghost" data-act="approve"' + (blocked ? " disabled" : "") + ">Accept</button>" +
+              '<button class="btn-danger" data-act="reject">Reject</button>' +
+            "</div>";
+          row.querySelector('[data-act=approve]').addEventListener("click", function () { if (!blocked) decideTerm("nonpii", e.term, "approve"); });
+          row.querySelector('[data-act=reject]').addEventListener("click", function () { decideTerm("nonpii", e.term, "reject"); });
+          rowsEl.appendChild(row);
+        });
+      }
+
       function renderPending(kind, rows) {
-        var card = document.getElementById(kind === "pii" ? "piiPendingCard" : "nonpiiPendingCard");
-        var rowsEl = document.getElementById(kind === "pii" ? "piiPendingRows" : "nonpiiPendingRows");
-        document.getElementById(kind === "pii" ? "piiPendingCount" : "nonpiiPendingCount").textContent = rows.length;
+        var card = document.getElementById("piiPendingCard");
+        var rowsEl = document.getElementById("piiPendingRows");
+        document.getElementById("piiPendingCount").textContent = rows.length;
         card.style.display = rows.length ? "block" : "none";
         rowsEl.innerHTML = "";
         rows.forEach(function (e) {
@@ -1135,6 +1177,9 @@
         if (!term) { err.textContent = "Enter a term."; err.style.display = "block"; return; }
         if (!kindEl) { err.textContent = "Choose PII or Not PII."; err.style.display = "block"; return; }
         var kind = kindEl.value;
+        if (kind === "nonpii" && blockedFirstName(term)) {
+          err.textContent = "On the first-names list."; err.style.display = "block"; return;
+        }
         adminFetch("/api/admin/terms", "POST", { list: kind, term: term })
           .then(function () { closeTermModal(); if (kind === "pii") loadPii(); else loadNonPii(); })
           .catch(function (ex) { err.textContent = ex.message; err.style.display = "block"; });

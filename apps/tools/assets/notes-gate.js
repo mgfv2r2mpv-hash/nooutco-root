@@ -276,10 +276,9 @@
   /* `ttlMs` null means no age limit, and that is a DIFFERENT RECORD rather than a
      relaxed draft. A draft holds the clinician's own typing from before the
      scrub, which is the one place unredacted PHI legitimately exists here, so it
-     dies on a clock. The type-time screen list holds no note text at all and
-     expires in notes-since-last-seen instead, so a hard twelve hours would buy
-     nothing and would make a technician re-answer the same six words every
-     morning. */
+     dies on a clock. The type-time screen list that used null is gone (page
+     clears live in memory since DEV-110 Rev 2), so every caller today passes a
+     limit. */
   function decryptRecord(raw, ttlMs) {
     var rec;
     try { rec = JSON.parse(raw); } catch (e) { return Promise.resolve(null); }
@@ -1141,17 +1140,27 @@
 
   /* ─────────────── Certified-non-PII store ─────────────── */
 
-  // Certified-non-PII store. localStorage is the fast cache; /api/nonpii is the
-  // source of truth, synced on every authenticated page load and on every save.
-  // Each entry: { term: string (lowercase), certifiedAt: ISO string }.
-  var NONPII_KEY = "noaba.nonpii.v2";
+  /* THE LIVE LIST, MIRRORED. /api/nonpii serves nonpii:v2, the list only an
+     admin writes (Accept in the Algorithm Lab, or Add term). The device keeps a
+     copy so detectNames can read it on a keystroke, and that copy is REPLACED
+     on every sync rather than merged into, so an admin Delete or Clear all
+     reaches every device on its next load (DEV-110 Rev 2, Scope 13a).
+     Each entry: { term: string (lowercase), certifiedAt: ISO string }. */
+  var NONPII_KEY = "noaba.nonpii.v3";
 
-  /* THE v1 DEVICE LIST IS REMOVED ON LOAD, AND NEVER READ FIRST. Any login's
-     "not a name" wrote a word to v1 for good, and from then on that word went
-     to the model as written in every note on the device. The list is dropped
-     whole rather than filtered, so nothing in it is ever read into the page.
-     Sync refills v2 from the server list. */
+  /* THE OLDER DEVICE LISTS ARE REMOVED ON LOAD, AND NEVER READ FIRST. v1 held
+     any login's "not a name" for good; v2 was refilled from the old global
+     list. Both are dropped whole, so nothing in them is read into the page. */
   try { localStorage.removeItem("noaba.nonpii.v1"); } catch (e) {}
+  try { localStorage.removeItem("noaba.nonpii.v2"); } catch (e) {}
+
+  /* D4 IS STILL OPEN, AND THIS IS ITS ONE SWITCH. May an admin accept a word on
+     FIRST_NAMES as not a name? Until the user rules, the answer stays what D1
+     gave: yes, an admin may persist any word. Setting this to false applies
+     D4 "no" everywhere at once: the Algorithm Lab disables Accept and Add term
+     refuses a FIRST_NAMES word (admin/index.html reads this), and detectNames
+     ignores a live term that is on FIRST_NAMES. */
+  var LIVE_TERM_MAY_BE_FIRST_NAME = true;
 
   function loadNonPii() {
     try { return JSON.parse(localStorage.getItem(NONPII_KEY)) || []; } catch (e) { return []; }
@@ -1161,7 +1170,7 @@
     try { localStorage.setItem(NONPII_KEY, JSON.stringify(list)); } catch (e) {}
   }
 
-  // Pull from server and merge into localStorage (union by term).
+  // Pull the live list and replace the device copy with it.
   function syncNonPii() {
     var tok = getToken();
     if (!tok) return;
@@ -1169,32 +1178,84 @@
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         if (!d || !Array.isArray(d.terms)) return;
-        var local = loadNonPii();
-        var seen = {};
-        local.forEach(function (e) { seen[e.term] = true; });
-        var merged = local.slice();
-        d.terms.forEach(function (e) { if (!seen[e.term]) { merged.push(e); seen[e.term] = true; } });
-        _writeLocal(merged);
+        _writeLocal(d.terms.filter(function (e) { return e && typeof e.term === "string"; }));
       })
       .catch(function () {});
   }
 
-  function saveNonPiiTerm(term) {
-    var lc = (term || "").toLowerCase().trim();
-    if (!lc) return;
-    var list = loadNonPii();
-    if (list.some(function (e) { return e.term === lc; })) return;
-    var entry = { term: lc, certifiedAt: new Date().toISOString() };
-    _writeLocal(list.concat([entry]));
-    // Fire-and-forget to server; localStorage already updated so detection is instant.
+  /* The worker's normalizeTerm, character for character, so the word a page
+     suggests and the hash it reports as masked name the same record. */
+  function normalizeTerm(raw) {
+    if (typeof raw !== "string") return "";
+    var first = raw.trim().split(/\s+/)[0] || "";
+    return first.toLowerCase().replace(/[^a-z'-]/g, "").slice(0, 40);
+  }
+
+  /* Per document, in page memory: the words already suggested (x) and already
+     reported as masked (y), so each counts once per note, however many times
+     it is cleared or re-scrubbed. */
+  var suggestedIn = {};
+  var maskedIn = {};
+  function seenSet(bag, doc) {
+    var k = String(doc || "");
+    if (!bag[k]) bag[k] = {};
+    return bag[k];
+  }
+
+  function postJson(path, body) {
     var tok = getToken();
-    if (tok) {
-      fetch(apiUrl("/api/nonpii"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + tok },
-        body: JSON.stringify(entry),
-      }).catch(function () {});
-    }
+    if (!tok) return;
+    fetch(apiUrl(path), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + tok },
+      body: JSON.stringify(body),
+    }).catch(function () {});
+  }
+
+  /* A CLEAR IS A SUGGESTION, NEVER A WRITE. The first "not a name" for a word
+     in a note posts the word, and nothing else, to /api/nonpii, where it waits
+     for an admin. Nothing is written on the device. Any login, admin included:
+     the live list has one door, the admin console. */
+  function suggest(term, doc) {
+    var t = normalizeTerm(term);
+    if (!t) return false;
+    var seen = seenSet(suggestedIn, doc);
+    if (seen[t]) return false;
+    seen[t] = true;
+    postJson("/api/nonpii", { term: t });
+    return true;
+  }
+
+  function sha256Hex(s) {
+    if (!(window.crypto && crypto.subtle && window.TextEncoder)) return Promise.resolve(null);
+    return crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)).then(function (buf) {
+      return Array.prototype.map.call(new Uint8Array(buf), function (b) {
+        return ("0" + b.toString(16)).slice(-2);
+      }).join("");
+    });
+  }
+
+  /* LEFT MASKED (y). The hash of each masked word not yet counted in this note,
+     50 at most a call. The worker adds 1 to a suggestion that matches and drops
+     every other hash unstored. Never the word itself. */
+  var MASKED_BATCH = 50;
+  function reportMasked(words, doc) {
+    var seen = seenSet(maskedIn, doc);
+    var fresh = [];
+    (words || []).forEach(function (w) {
+      String(w || "").split(/\s+/).forEach(function (part) {
+        var t = normalizeTerm(part);
+        if (t && !seen[t]) { seen[t] = true; fresh.push(t); }
+      });
+    });
+    if (!fresh.length) return Promise.resolve(0);
+    return Promise.all(fresh.map(sha256Hex)).then(function (hashes) {
+      var ok = hashes.filter(function (h) { return typeof h === "string" && /^[0-9a-f]{64}$/.test(h); });
+      for (var i = 0; i < ok.length; i += MASKED_BATCH) {
+        postJson("/api/nonpii/masked", { hashes: ok.slice(i, i + MASKED_BATCH) });
+      }
+      return ok.length;
+    }).catch(function () { return 0; });
   }
 
   function clearNonPii() {
@@ -1209,189 +1270,33 @@
     }
   }
 
-  /* ─────────────── Type-time screen list ───────────────
+  /* ─────────────── The old type-time screen list ───────────────
    *
-   * The technician's own answer to a highlighted word, kept on this device and
-   * keyed to the technician who gave it. A word cleared as "not a person" stops
-   * being flagged; a word they confirm stays flagged.
-   *
-   * WHY THIS IS NOT THE nonPii STORE ABOVE. That one is a shared vocabulary: it
-   * syncs to /api/nonpii so the whole clinic stops seeing the same programme
-   * name flagged. This one is the opposite on purpose. A screening answer is
-   * given at typing speed, about one word, by one person, and the word may well
-   * BE a name that this technician decided not to protect. Sending that anywhere
-   * would turn a local convenience into a disclosure, so nothing here is ever
-   * transmitted and there is no endpoint to transmit it to.
-   *
-   * WHICH IS WHY IT IS ENCRYPTED AT REST, the same way a draft is, under the
-   * same non-extractable AES-GCM key out of IndexedDB. Not the same STORE:
-   * decryptDraft drops a record after twelve hours and logout wipes every
-   * notes_draft_ key, both right for a note and both wrong for a list that holds
-   * no note text and exists to save a technician re-answering every morning.
-   *
-   * The owner is inside the ciphertext as well as in the key name, so renaming a
-   * localStorage key cannot hand one technician another technician's answers.
-   *
-   * EXPIRY IS IN NOTES, NOT HOURS. An entry unseen for SCREEN_TTL_NOTES notes is
-   * dropped, so a word screened once during one placement does not sit in the
-   * list for a year waiting to suppress a real name.
+   * It kept a technician's "not a person" answers on the device, encrypted,
+   * for 25 notes. The user's 7 Dec ruling: a non-admin clears a word for that
+   * page load only, no persisting. Clears now live in page memory
+   * (assets/notes-clears.js), and every noaba_screen_ record is removed here on
+   * load, by its key name, without being read.
    */
   var SCREEN_PREFIX = "noaba_screen_";
-  var SCREEN_MAX = 200;        // a convenience list, not a dictionary
-  var SCREEN_TTL_NOTES = 25;   // an entry unseen for this many notes is dropped
+  (function dropScreenRecords() {
+    try {
+      var names = [];
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf(SCREEN_PREFIX) === 0) names.push(k);
+      }
+      names.forEach(function (k) { localStorage.removeItem(k); });
+    } catch (e) {}
+  })();
 
-  /* { owner, notes, terms: [{ t, seen }] } for the CURRENT owner, or null when
-     nobody is signed in. Reads are synchronous against this because detectNames
-     is synchronous and runs on a keystroke. Before the decrypt lands the cache
-     is empty, so the list suppresses nothing and every word is still flagged,
-     which is the direction this has to fail in. */
-  var screenCache = null;
-
-  function screenOwner() {
+  /* Who is signed in, for the page clears to empty on a sign-in change. */
+  function sessionOwner() {
     var p = tokenPayload();
     if (!p || (p.exp && p.exp * 1000 < Date.now())) return null;
     if (p.role === "admin") return "admin";
     var kid = String(p.kid || "");
     return /^[A-Za-z0-9_-]{1,64}$/.test(kid) ? kid : null;
-  }
-
-  /* LETTERS ONLY, one word or two, and that is the identifier exclusion rather
-     than a tidiness rule. Every shape detectIdentifiers matches carries a digit,
-     an @ or a slash: a phone, a ZIP, an SSN, a date, an address, an email, a
-     labelled record number. A pattern admitting none of those cannot admit an
-     identifier whatever a caller passes in. screenRefusesIdentifier is the
-     second lock on the same door rather than the only one. */
-  function screenNormalize(word) {
-    var s = String(word == null ? "" : word).trim().toLowerCase().replace(/['\u2019]s$/, "");
-    if (!s || s.length > 40) return "";
-    if (!/^[a-z\u00c0-\u024f'\u2019-]+(?: [a-z\u00c0-\u024f'\u2019-]+)?$/.test(s)) return "";
-    return s;
-  }
-
-  function screenRefusesIdentifier(word) {
-    try { return detectIdentifiers(String(word || "")).length > 0; } catch (e) { return true; }
-  }
-
-  function screenPrune(rec) {
-    if (!rec || !rec.terms) return rec;
-    var floor = rec.notes - SCREEN_TTL_NOTES;
-    var live = rec.terms.filter(function (e) { return e && e.t && e.seen > floor; });
-    // Freshest first, so the cap drops the answer nobody has needed in longest.
-    live.sort(function (a, b) { return b.seen - a.seen; });
-    rec.terms = live.slice(0, SCREEN_MAX);
-    return rec;
-  }
-
-  function screenBlank(owner) { return { owner: owner, notes: 0, terms: [] }; }
-
-  function screenFind(term) {
-    if (!term || !screenCache) return null;
-    for (var i = 0; i < screenCache.terms.length; i++) {
-      if (screenCache.terms[i].t === term) return screenCache.terms[i];
-    }
-    return null;
-  }
-
-  function screenSave() {
-    if (!screenCache || !screenCache.owner) return;
-    var owner = screenCache.owner;
-    encryptRecord({ owner: owner, notes: screenCache.notes, terms: screenCache.terms.slice() })
-      .then(function (blob) {
-        // No WebCrypto means no write at all. Re-answering costs a tap; writing
-        // these words to disk in the clear is not a trade worth making.
-        if (!blob) return;
-        try { localStorage.setItem(SCREEN_PREFIX + owner, blob); } catch (e) {}
-      })
-      .catch(function () {});
-  }
-
-  function screenLoad(owner) {
-    if (!owner) { screenCache = null; return Promise.resolve(null); }
-    var raw = null;
-    try { raw = localStorage.getItem(SCREEN_PREFIX + owner); } catch (e) {}
-    if (!raw) { screenCache = screenBlank(owner); return Promise.resolve(screenCache); }
-    return decryptRecord(raw, null)
-      .then(function (obj) {
-        screenCache = (obj && obj.owner === owner && Array.isArray(obj.terms))
-          ? screenPrune({ owner: owner, notes: obj.notes || 0, terms: obj.terms })
-          : screenBlank(owner);
-        return screenCache;
-      })
-      .catch(function () { screenCache = screenBlank(owner); return screenCache; });
-  }
-
-  /* Chained off the draft store's own ready promise rather than racing it. Both
-     want the same IndexedDB key, and minting it twice on a cold device is how
-     two AES-GCM keys end up written where one was meant to be. A caller that
-     already awaits NotesGate.draft.ready is not waiting a second time for this. */
-  var screenReady = draftsReady
-    .then(function () { return screenLoad(screenOwner()); })
-    .then(function () { return true; })
-    .catch(function () { return true; });
-
-  // A different technician signing in on the same laptop reads their own list
-  // and never this one. Logging out leaves the record on disk, encrypted: it
-  // holds no note text, and wiping it would mean re-answering after every shift.
-  window.addEventListener(EVT, function () {
-    var owner = screenOwner();
-    if (screenCache && screenCache.owner === owner) return;
-    screenReady = screenLoad(owner).then(function () { return true; });
-  });
-
-  function screenHas(word) {
-    return !!screenFind(screenNormalize(word));
-  }
-
-  function screenAdd(word) {
-    var term = screenNormalize(word);
-    if (!term) return false;
-    if (screenRefusesIdentifier(word)) return false;
-    if (!screenCache || !screenCache.owner) return false; // nobody to key it to
-    var hit = screenFind(term);
-    if (hit) { hit.seen = screenCache.notes; screenSave(); return true; }
-    screenCache.terms.push({ t: term, seen: screenCache.notes });
-    screenPrune(screenCache);
-    screenSave();
-    return true;
-  }
-
-  function screenRemove(word) {
-    var term = screenNormalize(word);
-    if (!term || !screenCache) return false;
-    var before = screenCache.terms.length;
-    screenCache.terms = screenCache.terms.filter(function (e) { return e.t !== term; });
-    if (screenCache.terms.length === before) return false;
-    screenSave();
-    return true;
-  }
-
-  // Refresh the expiry clock for words this note actually used. Called from the
-  // drafting path only: the highlight overlay runs on a keystroke and would
-  // write an encrypted record per character.
-  function screenSeen(words) {
-    if (!screenCache || !words || !words.length) return 0;
-    var n = 0;
-    words.forEach(function (w) {
-      var hit = screenFind(screenNormalize(w));
-      if (hit) { hit.seen = screenCache.notes; n += 1; }
-    });
-    if (n) screenSave();
-    return n;
-  }
-
-  function screenAdvanceNote() {
-    if (!screenCache) return 0;
-    screenCache.notes += 1;
-    screenPrune(screenCache);
-    screenSave();
-    return screenCache.notes;
-  }
-
-  function screenClear() {
-    if (!screenCache) return;
-    var owner = screenCache.owner;
-    screenCache = screenBlank(owner);
-    try { localStorage.removeItem(SCREEN_PREFIX + owner); } catch (e) {}
   }
 
   /* ─────────────── Audit / usage events ───────────────
@@ -1754,7 +1659,13 @@
        STOPWORDS are not overridden: they are role words, days and months, and
        "client Mom" is two role words, not a name. */
     var cued = cuedWords(text);
-    function isExcluded(wl) { return !!excluded[wl] && !cued[wl]; }
+    /* D4's switch, read at detect time, so a first name that reached the live
+       list or FIRST_NAMES later is covered too. True today: see
+       LIVE_TERM_MAY_BE_FIRST_NAME. */
+    function isExcluded(wl) {
+      if (!excluded[wl] || cued[wl]) return false;
+      return LIVE_TERM_MAY_BE_FIRST_NAME || !FIRST_NAMES[wl];
+    }
     function isStop(wl) { return !!STOPWORDS[wl] && !(LEARNED_STOPWORDS[wl] && cued[wl]); }
 
     // Build sentence-start and mid-sentence capitalized sets from sentence structure.
@@ -2615,8 +2526,21 @@
     // Error rendering - callers pass the caught error, never e.message, so the
     // user-facing/internal split is applied in one place.
     displayError: displayError,
-    // Certified-non-PII store - localStorage cache + KV server backing.
-    nonPii: { load: loadNonPii, saveTerm: saveNonPiiTerm, clear: clearNonPii, sync: syncNonPii },
+    /* The live non-PII list (a mirror of nonpii:v2), and the two posts a page
+       clear makes: suggest(term) the first time a word is cleared in a note,
+       reportMasked(words) for words that went out masked. Neither writes the
+       device. mayExemptFirstName is D4's one switch (see its definition). */
+    nonPii: {
+      load: loadNonPii,
+      suggest: suggest,
+      reportMasked: reportMasked,
+      clear: clearNonPii,
+      sync: syncNonPii,
+      normalize: normalizeTerm,
+      mayExemptFirstName: LIVE_TERM_MAY_BE_FIRST_NAME,
+    },
+    // Who is signed in, or null. The page clears empty when it changes.
+    sessionOwner: sessionOwner,
     // PII candidate capture - reports bare scrubbed words to the admin review queue.
     pii: { reportScrubbed: reportScrubbed },
     // Content-free audit / usage events. Counts and enums only, never note text.
@@ -2629,29 +2553,6 @@
       _buffer: auditBuffer,
       _corrections: correctionBuffer,
       _voice: voiceBuffer,
-    },
-    /* The type-time screen list. Device-local, encrypted at rest under the
-       draft key, keyed to the signed-in technician, and NEVER transmitted -
-       there is no route that carries it and no route that could.
-
-       `ready` is a getter rather than a fixed promise because the list is
-       reloaded when the signed-in technician changes, and a property captured at
-       export time would go on resolving against the person who left. */
-    screen: {
-      get ready() { return screenReady; },
-      has: screenHas,
-      add: screenAdd,
-      remove: screenRemove,
-      seen: screenSeen,
-      advanceNote: screenAdvanceNote,
-      clear: screenClear,
-      count: function () { return screenCache ? screenCache.terms.length : 0; },
-      owner: screenOwner,
-      // Diagnostics. The words are the technician's own and never leave the
-      // device, so a reader is safe here; it is what a future "words you have
-      // cleared" list would read, and it is how a test sees the shape.
-      _terms: function () { return screenCache ? screenCache.terms.slice() : []; },
-      _noteCount: function () { return screenCache ? screenCache.notes : 0; },
     },
     // Local draft persistence for the note tools - keeps a clinician's typed note
     // across a page reload so a refresh (or an errant one) never loses their work.
@@ -2687,6 +2588,9 @@
     _scrub: {
       detectNames: detectNames, buildNameMap: buildNameMap,
       detectIdentifiers: detectIdentifiers, buildIdentifierMap: buildIdentifierMap,
+      // Every word a role cue is attached to, lowercased. The page clears read
+      // it so a cue anywhere in the note beats a clear (notes-clears.js).
+      cuedWords: cuedWords,
       // A POSITIVE test for a personal first name, for callers that need to gate
       // storage rather than offer a human a list to review. detectNames is
       // deliberately over-inclusive because a person adjudicates every hit; used
