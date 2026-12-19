@@ -17,6 +17,8 @@ Root landing page at **nooutco.me**. Links to games and tools. Hosts the communi
 | Secret | Purpose |
 |---|---|
 | `ADMIN_SECRET` | Admin area password |
+| `ADMIN_TOKEN_KEY` | Signs admin login tokens (`POST /api/admin/auth`); set by `scripts/set-admin-token-key.mjs` |
+| `TURNSTILE_SECRET` | The apex Turnstile widget's secret; admin login fails closed without it |
 | `ANTHRO_KEY` | Anthropic API key for feature-starter and new-enhancement tools |
 
 ## KV Namespace

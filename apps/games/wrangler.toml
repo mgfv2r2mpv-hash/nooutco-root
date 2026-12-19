@@ -3,10 +3,41 @@ main = "worker.js"
 compatibility_date = "2025-01-01"
 account_id = "aa9d905614ee070b1013569b08b46776"
 
+# No workers.dev host: the admin login must answer only behind the games
+# site's bot check, reached through the Pages project's API_WORKER binding
+# (DEV-27). A service binding keeps working without it.
+workers_dev = false
+
+# Leave any variable set in the dashboard alone on deploy (both Workers).
+keep_vars = true
+
+# Where admin writes land. worker.js has no fall back: with no GITHUB_BRANCH a
+# write answers 503, and with WORKER_ENV anything but "prod" it answers 409.
+[vars]
+GITHUB_BRANCH = "main"
+WORKER_ENV = "prod"
+
 # Portrait / image storage. Famous-person portraits are written straight to R2
 # (instant - no GitHub commit, no Pages deploy, no 502-class failures) and served
 # back through the /api/img/* route. Shared across prod + dev: a portrait is the
 # same content in either environment, so there's no dev/prod data to diverge.
 [[r2_buckets]]
+binding = "IMAGES"
+bucket_name = "games-images"
+
+# The dev Worker (`wrangler deploy --env dev`, from deploy-worker.yml on a push
+# to dev). It can prove a login and changes nothing: WORKER_ENV "dev" refuses
+# every write, so a dev admin edit never reaches main or the shared bucket.
+# Variables are not inherited by an environment, so both are restated here;
+# GITHUB_BRANCH keeps dev's reads on main, as they were before.
+[env.dev]
+name = "games-save-photo-dev"
+workers_dev = false
+
+[env.dev.vars]
+GITHUB_BRANCH = "main"
+WORKER_ENV = "dev"
+
+[[env.dev.r2_buckets]]
 binding = "IMAGES"
 bucket_name = "games-images"

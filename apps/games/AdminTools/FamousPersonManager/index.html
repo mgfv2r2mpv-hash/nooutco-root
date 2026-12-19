@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/assets/nav-bar.css">
   <script src="/assets/nav-bar.js" defer></script>
+  <script src="/admin-auth.js"></script>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     /* Scoped token top-up (same two shades the game adds) */
@@ -57,12 +59,6 @@
 
   <div id="fpm"><!-- manager renders here once authed --></div>
 
-  <!-- _worker.js rewrites ADMIN_SECRET_HASH per request (HTML only), so it must
-       live here in the page, not in manager.js. manager.js reads the global. -->
-  <script>
-    const ADMIN_SECRET_HASH = "8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918";
-    window.ADMIN_SECRET_HASH = ADMIN_SECRET_HASH;
-  </script>
   <script src="manager.js"></script>
 </body>
 </html>

@@ -22,6 +22,8 @@ ABA therapy game platform hosted at **games.nooutco.me**. Static HTML game files
 | `GITHUB_OWNER` | GitHub username/org |
 | `GITHUB_REPO` | Repository name |
 | `ADMIN_SECRET` | AdminTools password |
+| `ADMIN_TOKEN_KEY` | Signs admin login tokens (`POST /api/admin/auth`); same value on the Worker and its Pages project |
+| `TURNSTILE_SECRET` | The games Turnstile widget's secret; admin login fails closed without it |
 | `ANTHRO_KEY` | Anthropic API key |
 
 ## 1. Verification Protocol
@@ -39,7 +41,7 @@ ABA therapy game platform hosted at **games.nooutco.me**. Static HTML game files
 ## 2. Security & Privacy
 
 - **No PHI in logs:** Game content may reference client-facing stimuli - never log player responses or session data
-- **Admin endpoints gated:** All `/api/admin/*` routes require `ADMIN_SECRET` header check
+- **Admin endpoints gated:** All `/api/admin/*` routes require a login token from `POST /api/admin/auth` (`shared/admin-token.js`); pages log in only through `admin-auth.js`
 - **No cleartext secrets:** Worker secrets via Cloudflare dashboard only - never hardcoded in `worker.js` or committed files
 - **CORS:** Only allow origins that need it; do not use `*` for admin routes
 - **V8 Isolates:** Worker is stateless - do not rely on global variable persistence across invocations

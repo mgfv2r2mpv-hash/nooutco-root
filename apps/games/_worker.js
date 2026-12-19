@@ -1,7 +1,8 @@
 // Shared helpers (generated copies - canonical source in packages/shared; run
 // `npm run sync:shared`). Bundled into this worker by wrangler at deploy time.
-import { jsonRes, sha256Hex } from "./shared/helpers.js";
+import { jsonRes } from "./shared/helpers.js";
 import { handleSuggest } from "./shared/suggest.js";
+import { checkAdminToken } from "./shared/admin-token.js";
 
 // Single source of truth for the deployed app version. Bump on every deploy that
 // changes CSS/JS so the asset ?v= query changes and clients fetch fresh files.
@@ -13,7 +14,7 @@ import { handleSuggest } from "./shared/suggest.js";
 // edge will not revalidate it. That is how 0.22.2 was burned. Probe with a
 // throwaway query (?probe=…) instead, and only read the real ?v= URL once the
 // throwaway shows the new build.
-const APP_VERSION = "0.30.0";
+const APP_VERSION = "0.31.0";
 
 // Append ?v=APP_VERSION to local (relative) css/js URLs in served HTML, and expose
 // the version to the page as window.APP_VERSION. External/CDN URLs (http(s):, //)
@@ -71,8 +72,9 @@ async function handleSuggestPerson(request, env) {
   return jsonRes(200, { ok: true });
 }
 
-// Admin review endpoint (list / dismiss). Gated by ADMIN_SECRET like the API
-// worker's /api/admin/* routes; ADMIN_SECRET is available on this project too.
+// Admin review endpoint (list / dismiss). Gated by the same games login token
+// as the API worker's /api/admin/* routes, so this project needs ADMIN_TOKEN_KEY
+// with the same value as the Worker it passes /api/* to.
 async function handlePersonSuggestions(request, env) {
   const authErr = await requireAdminLocal(request, env);
   if (authErr) return authErr;
@@ -99,13 +101,8 @@ async function handlePersonSuggestions(request, env) {
 }
 
 async function requireAdminLocal(request, env) {
-  const authHeader = request.headers.get("Authorization") || "";
-  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
-  if (!token) return jsonRes(401, { error: "Unauthorized" });
-  const secret = (env.ADMIN_SECRET ?? "").trim();
-  const hash = await sha256Hex(secret);
-  if (token !== hash) return jsonRes(401, { error: "Unauthorized" });
-  return null;
+  const refused = await checkAdminToken(request, env, "games");
+  return refused ? jsonRes(refused.status, refused.body) : null;
 }
 
 export default {
@@ -176,18 +173,13 @@ export default {
       return response;
     }
 
-    const secret = (env.ADMIN_SECRET ?? "").trim();
-    const hash = await sha256Hex(secret);
-    let html = await response.text();
-    html = html.replace(
-      /const ADMIN_SECRET_HASH = "[a-f0-9]{64}";/g,
-      `const ADMIN_SECRET_HASH = "${hash}";`
-    );
-    html = injectVersion(html);
+    // HTML passes through with only its asset URLs versioned. No admin value is
+    // written into a page: login happens at /api/admin/auth (DEV-27).
+    const html = injectVersion(await response.text());
 
     const headers = new Headers(response.headers);
     headers.delete("content-length");
-    // HTML is rewritten per-request (admin hash + versioned asset URLs); never
+    // HTML is rewritten per-request (versioned asset URLs); never
     // cache it hard, so a deploy is picked up immediately. Asset caching lives
     // in _headers (immutable, busted by the ?v= bump).
     headers.set("Cache-Control", "no-cache");

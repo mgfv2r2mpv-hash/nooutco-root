@@ -1,14 +1,28 @@
 name: Deploy Cloudflare Worker
 
+# main -> games-save-photo (prod). dev -> games-save-photo-dev, the dev Worker
+# from wrangler.toml [env.dev], which refuses every write (DEV-27), so dev QA
+# runs the new admin login against a Worker that cannot change content.
+#
+# apps/games/shared/** is in the filter because worker.js bundles from it
+# (the stimulus library and the admin token module): a change there must reach
+# the Worker together with the Pages side.
+#
+# --config wrangler.toml because apps/games also holds wrangler.jsonc, the Pages
+# project's config, which current wrangler reads first when no config is named.
+
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - 'apps/games/worker.js'
       - 'apps/games/wrangler.toml'
+      - 'apps/games/shared/**'
+      - '.github/workflows/deploy-worker.yml'
 
 jobs:
   deploy:
+    if: github.ref_name == 'main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,3 +30,15 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           workingDirectory: apps/games
+          command: deploy --config wrangler.toml
+
+  deploy-dev:
+    if: github.ref_name == 'dev'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          workingDirectory: apps/games
+          command: deploy --config wrangler.toml --env dev

@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pageToken } from './lib/admin-auth-fixtures.mjs';
 
 /**
  * AdminTools/FFCGManager against the shared stimulus library.
@@ -43,10 +44,10 @@ const EXPECTED = ITEMS.items
   });
 
 async function openManager(page) {
-  await page.addInitScript(() => {
-    // The page only checks that a token is present; no admin call is made on load.
-    localStorage.setItem('admin_token', 'test-token');
-  });
+  await page.addInitScript((token) => {
+    // The page reads only the token's expiry; no admin call is made on load.
+    localStorage.setItem('games_admin_token', token);
+  }, pageToken());
   await page.goto('/AdminTools/FFCGManager/');
   await expect(page.locator('#image-grid .img-card').first()).toBeVisible();
 }

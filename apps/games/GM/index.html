@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Game Master - nooutco.me</title>
+  <script src="/admin-auth.js"></script>
   <script>
     (function () {
-      var t = localStorage.getItem('admin_token') || '';
-      if (!/^[0-9a-f]{64}$/.test(t)) {
+      if (!window.NoocAdminAuth.isLoggedIn()) {
         // Same-site root - an absolute prod URL here bounced dev admins onto the
         // live site. This runs inline before nav-bar.js, so NoabaSites is not
         // available yet, but a relative path needs no resolver.
@@ -323,7 +323,6 @@
     ];
     document.documentElement.style.setProperty('--bg', bgs[Math.floor(Math.random() * bgs.length)]);
 
-    const token = localStorage.getItem('admin_token') || '';
 
     (function () {
       const overlay  = document.getElementById('gm-status-overlay');
@@ -339,7 +338,7 @@
         if (e.key === 'Escape' && overlay.classList.contains('open')) overlay.classList.remove('open');
       });
       exitBtn.addEventListener('click', () => {
-        localStorage.removeItem('admin_token');
+        window.NoocAdminAuth.clear();
         location.replace('../');
       });
     })();
@@ -356,9 +355,11 @@
         // under the Worker time limit and lets staff review before continuing.
         const res  = await fetch('/api/admin/update-facts', {
           method:  'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          headers: { 'Content-Type': 'application/json', 'Authorization': window.NoocAdminAuth.authHeader() },
           body:    JSON.stringify({ mode: 'fill', limit: 8 }),
         });
+        // An expired or refused login: sign out and go back to the home login.
+        if (res.status === 401) { window.NoocAdminAuth.clear(); location.replace('/'); return; }
         const data = await res.json();
         if (data.ok) {
           status.textContent = '✓ ' + data.message;
@@ -384,9 +385,11 @@
       try {
         const res  = await fetch('/api/admin/rcc-generate-facts', {
           method:  'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          headers: { 'Content-Type': 'application/json', 'Authorization': window.NoocAdminAuth.authHeader() },
           body:    JSON.stringify({ mode: 'fill', limit: 8 }),
         });
+        // An expired or refused login: sign out and go back to the home login.
+        if (res.status === 401) { window.NoocAdminAuth.clear(); location.replace('/'); return; }
         const data = await res.json();
         if (data.ok) {
           const n = (data.filled || []).length;

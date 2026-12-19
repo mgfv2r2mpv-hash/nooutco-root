@@ -1,3 +1,5 @@
+import { adminLogin, checkAdminToken } from "./shared/admin-token.js";
+
 const BASELINE_CARDS = [
   { id: 'vs', icon: '📅', label: 'Schedules', title: 'Visual Schedule', desc: 'Drag-to-order first/next routines with check-off.' },
   { id: 'ft', icon: '➡️', label: 'Antecedent Support', title: 'First - Then Board', desc: 'Pair a demand with a chosen reinforcer, visually.' },
@@ -16,21 +18,8 @@ export default {
       return handleApi(request, env, path);
     }
 
-    const response = await env.ASSETS.fetch(request);
-    const contentType = response.headers.get('content-type') || '';
-    if (!contentType.includes('text/html')) return response;
-
-    const secret = (env.ADMIN_SECRET ?? '').trim();
-    const hash = await sha256Hex(secret);
-    let html = await response.text();
-    html = html.replace(
-      /const ADMIN_SECRET_HASH = "[a-f0-9]{64}";/g,
-      `const ADMIN_SECRET_HASH = "${hash}";`
-    );
-
-    const headers = new Headers(response.headers);
-    headers.delete('content-length');
-    return new Response(html, { status: response.status, headers });
+    // Pages pass through unchanged. Admin login is /api/admin/auth (DEV-27).
+    return env.ASSETS.fetch(request);
   },
 };
 
@@ -38,6 +27,7 @@ async function handleApi(request, env, path) {
   try {
     if (path === '/api/cards' && request.method === 'GET')                    return handleGetCards(env);
     if (path === '/api/vote' && request.method === 'POST')                    return handleVote(request, env);
+    if (path === '/api/admin/auth' && request.method === 'POST')              return handleAdminAuth(request, env);
     if (path === '/api/admin/card-status' && request.method === 'POST')       return handleCardStatus(request, env);
     if (path === '/api/admin/feature-starter' && request.method === 'POST')   return handleFeatureStarter(request, env);
     if (path === '/api/admin/new-enhancement' && request.method === 'POST')   return handleNewEnhancement(request, env);
@@ -99,7 +89,8 @@ async function handleVote(request, env) {
 }
 
 async function handleCardStatus(request, env) {
-  if (!await verifyAdmin(request, env)) return jsonRes(403, { error: 'Unauthorized' });
+  const refused = await verifyAdmin(request, env);
+  if (refused) return refused;
 
   let body;
   try { body = await request.json(); } catch { return jsonRes(400, { error: 'Invalid JSON' }); }
@@ -118,7 +109,8 @@ async function handleCardStatus(request, env) {
 }
 
 async function handleFeatureStarter(request, env) {
-  if (!await verifyAdmin(request, env)) return jsonRes(403, { error: 'Unauthorized' });
+  const refused = await verifyAdmin(request, env);
+  if (refused) return refused;
   if (!env.ANTHRO_KEY) return jsonRes(503, { error: 'ANTHRO_KEY not configured' });
 
   let body;
@@ -152,7 +144,8 @@ async function handleFeatureStarter(request, env) {
 }
 
 async function handleNewEnhancement(request, env) {
-  if (!await verifyAdmin(request, env)) return jsonRes(403, { error: 'Unauthorized' });
+  const refused = await verifyAdmin(request, env);
+  if (refused) return refused;
   if (!env.ANTHRO_KEY) return jsonRes(503, { error: 'ANTHRO_KEY not configured' });
 
   let body;
@@ -183,7 +176,8 @@ async function handleNewEnhancement(request, env) {
 }
 
 async function handlePublishCard(request, env) {
-  if (!await verifyAdmin(request, env)) return jsonRes(403, { error: 'Unauthorized' });
+  const refused = await verifyAdmin(request, env);
+  if (refused) return refused;
 
   let card;
   try { card = await request.json(); } catch { return jsonRes(400, { error: 'Invalid JSON' }); }
@@ -198,7 +192,8 @@ async function handlePublishCard(request, env) {
 }
 
 async function handleResetVotes(request, env) {
-  if (!await verifyAdmin(request, env)) return jsonRes(403, { error: 'Unauthorized' });
+  const refused = await verifyAdmin(request, env);
+  if (refused) return refused;
 
   let body;
   try { body = await request.json(); } catch { return jsonRes(400, { error: 'Invalid JSON' }); }
@@ -210,12 +205,16 @@ async function handleResetVotes(request, env) {
   return jsonRes(200, { ok: true });
 }
 
+// null when the request carries a valid apex login token, else the refusal.
+// The plain-text X-Admin-Secret header is gone: the page holds only the token.
 async function verifyAdmin(request, env) {
-  const secret = (request.headers.get('X-Admin-Secret') || '').trim();
-  if (!secret || !env.ADMIN_SECRET) return false;
-  const inputHash = await sha256Hex(secret);
-  const expectedHash = await sha256Hex(env.ADMIN_SECRET.trim());
-  return inputHash === expectedHash;
+  const refused = await checkAdminToken(request, env, 'apex');
+  return refused ? jsonRes(refused.status, refused.body) : null;
+}
+
+async function handleAdminAuth(request, env) {
+  const { status, body } = await adminLogin(request, env, 'apex');
+  return jsonRes(status, body);
 }
 
 async function callAnthropic(apiKey, body) {
@@ -239,14 +238,6 @@ async function callAnthropic(apiKey, body) {
 function jsonRes(status, body) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });
-}
-
-async function sha256Hex(str) {
-  const buf = new TextEncoder().encode(str);
-  const digest = await crypto.subtle.digest('SHA-256', buf);
-  return Array.from(new Uint8Array(digest))
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
 }

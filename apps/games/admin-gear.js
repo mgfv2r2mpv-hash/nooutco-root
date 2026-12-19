@@ -3,21 +3,20 @@
 // Pages may optionally set window.ADMIN_GEAR_PAGE to the relative URL of the
 // admin tool relevant to that game. If unset, the gear link goes to the GM page.
 //
-// GM mode state is stored as a SHA-256 password hash in localStorage under
-// 'admin_token'. Any non-empty 64-char hex value is treated as active (the hash
-// was verified server-side at login time on the main page).
+// GM mode state is the games login token, read only through admin-auth.js
+// (window.NoocAdminAuth), which the page loads just before this file. A token
+// counts while its expiry has not passed; the worker decides whether it is good.
 //
 // Pages can react to auth state by listening for 'admin-state-change' on document
 // or reading window.NoocAdmin.isAdmin(). The <body> class 'admin-on' is toggled too.
 
 (function () {
   function isAdmin() {
-    const t = localStorage.getItem('admin_token') || '';
-    return /^[0-9a-f]{64}$/.test(t);
+    return !!(window.NoocAdminAuth && window.NoocAdminAuth.isLoggedIn());
   }
 
   function logout() {
-    localStorage.removeItem('admin_token');
+    if (window.NoocAdminAuth) window.NoocAdminAuth.clear();
   }
 
   function emitState() {

@@ -20,6 +20,8 @@
  *  • An unknown route throws instead of returning an empty 200.
  */
 
+import { signAdminToken } from '../../shared/admin-token.js';
+
 const b64encode = (bytes) => Buffer.from(bytes).toString('base64');
 const b64decode = (text) => Buffer.from(text, 'base64');
 
@@ -138,10 +140,9 @@ export class FakeGitHub {
   };
 }
 
-/** The admin bearer token for a secret - sha256 hex, as `requireAdmin` expects. */
-export async function adminToken(secret) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret));
-  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+/** A games login token signed with `key` (ADMIN_TOKEN_KEY), as `requireAdmin` expects. */
+export async function adminToken(key) {
+  return (await signAdminToken('games', key)).token;
 }
 
 export const adminRequest = (path, payload, token) =>
