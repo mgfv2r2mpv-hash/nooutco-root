@@ -12,8 +12,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { ROOT, SCHEMA } from './helpers.mjs';
-import { deploy, runWrangler } from '../bin/deploy.mjs';
-import { declaredColumns, columnDefinitions, planTable, tableStatements } from '../bin/deploy-columns.mjs';
+import { COMMANDS, deploy, runWrangler } from '../bin/deploy.mjs';
+import { ADMIN_COMMANDS } from '../bin/deploy-admin.mjs';
+import { COLUMN_COMMANDS, declaredColumns, columnDefinitions, planTable, tableStatements } from '../bin/deploy-columns.mjs';
 import { CATALOG, LineReader, deployConfig, scrub, schemaTables, HOSTNAME } from '../bin/deploy-parts.mjs';
 import { accountKeys } from '../src/account-keys.js';
 import { seedBoxKey } from '../src/otp.js';
@@ -242,12 +243,12 @@ test('dry run prints every step and command, masks secrets and touches nothing',
   assert.equal(result.dryRun, true);
   assert.match(out, /DRY RUN/);
   assert.match(out, /WRANGLER_LOG_SANITIZE=true/);
-  for (const cmd of ['wrangler --version', 'wrangler whoami --json', 'wrangler deployments list --name horae-zone --json', 'wrangler d1 list --json', 'wrangler d1 create horae-zone',
-    'wrangler d1 execute horae-zone --remote --yes --file schema.sql --config wrangler.deploy.toml',
-    'wrangler deploy --config wrangler.deploy.toml --env=', 'wrangler secret list --format json --config wrangler.deploy.toml']) {
+  for (const cmd of ['wrangler --version', 'wrangler whoami --json --env=', 'wrangler deployments list --name horae-zone --json --env=', 'wrangler d1 list --json --env=', 'wrangler d1 create horae-zone --env=',
+    'wrangler d1 execute horae-zone --remote --yes --file schema.sql --config wrangler.deploy.toml --env=',
+    'wrangler deploy --config wrangler.deploy.toml --env=', 'wrangler secret list --format json --config wrangler.deploy.toml --env=']) {
     assert.ok(out.includes(cmd), `dry run lists: ${cmd}`);
   }
-  for (const name of SECRET_NAMES) assert.match(out, new RegExp(`wrangler secret put ${name} --config wrangler\\.deploy\\.toml\\s+< stdin: \\[masked\\]`));
+  for (const name of SECRET_NAMES) assert.match(out, new RegExp(`wrangler secret put ${name} --config wrangler\\.deploy\\.toml --env=\\s+< stdin: \\[masked\\]`));
   assert.match(out, /GET https:\/\/horae-zone\.nooutco\.me\/account/);
   assert.match(out, /WAF|rate limiting rule/i);
   assert.match(out, /A5c/);
@@ -280,7 +281,7 @@ test('the dry run shows each A5 step from the catalog and schema.sql, with every
   }
   for (const name of ['HZ_ACCOUNT_KEY', 'HZ_SEED_KEY', 'HZ_TICKET_KEY']) assert.ok(step(5).includes(`an ${name}`) || step(5).includes(`or ${name}`), `Step 5 says when ${name} is kept`);
   for (const s of CATALOG.filter((c) => c.store === 'secret')) {
-    assert.match(step(5), new RegExp(`wrangler secret put ${s.name} --config wrangler\\.deploy\\.toml\\s+< stdin: \\[masked\\]`));
+    assert.match(step(5), new RegExp(`wrangler secret put ${s.name} --config wrangler\\.deploy\\.toml --env=\\s+< stdin: \\[masked\\]`));
   }
   // Step 7 names what the checklist expects: every schema.sql table (A5's included) and every secret, by name only.
   const tablesLine = lines.find((l) => l.includes('expect tables:'));
@@ -641,7 +642,7 @@ function checkOnly({ wrangler, missingConfig = false, sitekey = ANSWERS.HZ_TURNS
   return h;
 }
 // The only wrangler calls --check-only may make: none writes anything.
-const READ_ONLY = ['--version', 'whoami --json', `d1 execute horae-zone --remote --json --command SELECT name FROM sqlite_master WHERE type='table' --config wrangler.deploy.toml`, 'secret list --format json --config wrangler.deploy.toml'];
+const READ_ONLY = ['--version', 'whoami --json --env=', `d1 execute horae-zone --remote --json --command SELECT name FROM sqlite_master WHERE type='table' --config wrangler.deploy.toml --env=`, 'secret list --format json --config wrangler.deploy.toml --env='];
 
 test('--check-only runs only the Step 7 checks: it asks nothing and calls no write command', async () => {
   const h = checkOnly();
@@ -1009,7 +1010,7 @@ test('a Worker already named horae-zone is named, and replaced only on y, before
   assert.equal(r.ok, true, yes.output());
   assert.match(yes.output(), /Worker horae-zone already exists; this will replace its code/);
   const check = yes.wrangler.calls.find((c) => c.args[0] === 'deployments');
-  assert.deepEqual(check?.args, ['deployments', 'list', '--name', 'horae-zone', '--json']);
+  assert.deepEqual(check?.args, ['deployments', 'list', '--name', 'horae-zone', '--json', '--env=']);
   assert.equal(check.env?.CLOUDFLARE_ACCOUNT_ID, FAKE_ACCOUNT.id, 'checked in the confirmed account');
   assert.equal(yes.asked.find((a) => a.name === 'confirm-replace-worker')?.hidden, false);
 
@@ -1708,7 +1709,7 @@ test('the dry run, --help and DEPLOY.md name the keep question, --change and --a
   const lines = [];
   await deploy({ argv: ['--dry-run'], root: ROOT, write: (t) => lines.push(t) });
   const two = stepText(lines.join('\n'), 2);
-  assert.match(two, /wrangler versions view <live-version-id> --name horae-zone --json/);
+  assert.match(two, /wrangler versions view <live-version-id> --name horae-zone --json --env=/);
   assert.match(two, /Press Return to keep all/);
   assert.match(two, /--change NAME/);
   assert.match(two, /--ask-all/);
@@ -1842,4 +1843,63 @@ test('the script run as a program hands the shell to the checks: CLOUDFLARE_ENV 
   } finally {
     rmSync(empty, { recursive: true, force: true });
   }
+});
+
+// wrangler reads CLOUDFLARE_ENV from a .env file this script never sees, and
+// with no --env= it follows it: secret put and secret list then go to the
+// Worker horae-zone-preview. --version is the one exception: it reads no config
+// and answers the same either way. A repeated --env is an error in wrangler.
+const topLevelOnce = (args) => args[0] === '--version' || (args.filter((a) => a === '--env=').length === 1 && !args.some((a) => /^(-e|--env)$|^(-e|--env)=./.test(a)));
+
+test('every command the script prints names the top-level environment: the dry run, a failed Worker check and DEPLOY.md', async () => {
+  const dry = harness({ argv: ['--dry-run'] });
+  await deploy(dry.deps);
+  const printed = dry.lines.flatMap((l) => l.split('\n')).filter((l) => /^ {2}wrangler /.test(l));
+  assert.ok(printed.length >= 20, `${printed.length} commands printed`);
+  for (const l of printed) assert.ok(l.includes('wrangler --version') || l.split(' --env=').length === 2, l);
+  const unknown = harness({ wrangler: mockWrangler({ deploymentsFail: 'network down' }) });
+  await deploy(unknown.deps);
+  assert.match(unknown.output(), /rerun once "wrangler deployments list --name horae-zone --json --env=" answers/);
+  const doc = readFileSync(path.join(ROOT, 'DEPLOY.md'), 'utf8').split('\n').filter((l) => /^\s*(npx )?wrangler /.test(l));
+  assert.ok(doc.length > 0);
+  for (const l of doc) assert.ok(l.includes(' --env='), l);
+});
+
+test('every entry of the command tables names the top-level environment, once', () => {
+  for (const table of [COMMANDS, COLUMN_COMMANDS, ADMIN_COMMANDS]) {
+    for (const [name, entry] of Object.entries(table)) {
+      const args = typeof entry === 'function' ? entry('a', 'b') : entry;
+      assert.ok(topLevelOnce(args), `${name}: wrangler ${args.join(' ')}`);
+    }
+  }
+});
+
+// So the test above sees a command added later: no call spells its arguments
+// where it is made.
+test('every wrangler call in bin/ takes its arguments from a command table', () => {
+  const bin = path.join(ROOT, 'bin');
+  const source = readdirSync(bin).filter((f) => f.endsWith('.mjs')).map((f) => readFileSync(path.join(bin, f), 'utf8')).join('\n');
+  const given = [...source.matchAll(/ctx\.wrangler\(([^\n]*)/g)].map((m) => m[1]);
+  assert.ok(given.length >= 10, `${given.length} calls found`);
+  // `args` is the one helper in deploy-admin.mjs, checked by its own callers.
+  for (const arg of given) assert.match(arg, /^((COLUMN_|ADMIN_)?COMMANDS\.|args\))/);
+  const helped = [...source.matchAll(/await rowsOf\(([^\n]*)/g)].map((m) => m[1]);
+  assert.ok(helped.length > 0);
+  for (const arg of helped) assert.match(arg, /ADMIN_COMMANDS\./);
+});
+
+test('every kind of wrangler call the script makes names the top-level environment, once', async () => {
+  const runs = [
+    harness({ wrangler: mockWrangler({ dbPresent: true, existingSchema: olderSchema(',\n  confirmed_at INTEGER\n', '\n') }) }),
+    harness({ wrangler: mockWrangler({ hzAccounts: [OWNER_ACCOUNT] }), pick: '1' }),
+    rerun(), checkOnly(), ownerAdminRun(),
+  ];
+  for (const h of runs) await deploy(h.deps);
+  const calls = runs.flatMap((h) => h.wrangler.calls.map((c) => c.args));
+  const made = calls.map((a) => a.join(' '));
+  for (const start of ['--version', 'whoami', 'deployments list', 'versions view', 'secret list', 'secret put', 'd1 list', 'd1 create', 'deploy --config',
+    'd1 execute horae-zone --remote --yes --file', ...['CREATE TABLE', 'PRAGMA', 'ALTER TABLE', 'SELECT name', 'SELECT COUNT', 'SELECT a.id', 'INSERT INTO role'].map((sql) => `d1 execute horae-zone --remote --json --command ${sql}`)]) {
+    assert.ok(made.some((m) => m.startsWith(start)), `${start} was run`);
+  }
+  assert.deepEqual([...new Set(calls.filter((a) => !topLevelOnce(a)).map((a) => a.slice(0, 2).join(' ')))], []);
 });

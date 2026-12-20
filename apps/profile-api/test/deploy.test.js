@@ -84,7 +84,9 @@ test('a failed deploy records nothing; a failed status write leaves the deploy a
 });
 
 test('wrangler that exits 0 without uploading, as when its question is answered no, is not recorded', async () => {
-  for (const written of [SESSION + deployEntry(null), SESSION + deployEntry(''), SESSION]) {
+  // Another kind of entry can carry a version id too; only a deploy entry counts.
+  const otherEntry = `${JSON.stringify({ type: 'version-upload', version: 1, worker_name: 'bt-profile-api', version_id: 'v-2' })}\n`;
+  for (const written of [SESSION + deployEntry(null), SESSION + deployEntry(''), SESSION, SESSION + otherEntry]) {
     const h = harness({ written });
     assert.equal(await h.run(), 1, written);
     assert.equal(h.fake.posts().length, 0);
@@ -154,7 +156,37 @@ test('the script run as a program gives wrangler the output file, and records wh
   assert.ok(res.calls[at + 1].startsWith(`gh api --method POST repos/${REPO}/statuses/${HEAD_SHA}`));
 });
 
+test('a WRANGLER_OUTPUT_FILE_PATH already in the shell does not replace the script\'s own file', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'deploy-stale-'));
+  const stale = path.join(dir, 'stale.json');
+  try {
+    writeFileSync(stale, SESSION);
+    const res = runScript({ WRANGLER_OUTPUT_FILE_PATH: stale });
+    assert.equal(res.status, 0, `${res.stdout}${res.stderr}`);
+    assert.match(res.stdout, /Deploy recorded on GitHub: PASS/);
+    assert.equal(readFileSync(stale, 'utf8'), SESSION, 'the shell\'s file is left alone');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('npm run deploy runs the script, so no deploy skips the record', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.scripts.deploy, 'node bin/deploy.mjs');
+});
+
+// With no --env=, wrangler follows a CLOUDFLARE_ENV in a .env file to
+// bt-profile-api-preview.
+test('every wrangler command that touches production names the top-level environment: the script\'s own, the one it prints, db:remote and the README', async () => {
+  const deployed = harness();
+  const unread = harness({ written: null });
+  for (const h of [deployed, unread]) await h.run();
+  const run = [...deployed.log, ...unread.log].filter((c) => c.startsWith('npx '));
+  const printed = unread.output().match(/npx wrangler .*?(?= shows)/g) ?? [];
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8').split('\n').filter((l) => /^npx wrangler (secret put|d1 execute .*--remote)/.test(l));
+  assert.deepEqual([run.length, printed.length, readme.length], [2, 1, 3]);
+  for (const command of [...run, ...printed, pkg.scripts['db:remote'], ...readme]) {
+    assert.deepEqual(command.match(/(?<=\s)(-e|--env)(?=[=\s]|$)\S*/g), ['--env='], command);
+  }
 });
