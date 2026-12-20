@@ -19,6 +19,7 @@ import { accountKeys } from '../src/account-keys.js';
 import { seedBoxKey } from '../src/otp.js';
 import { reopenBaseOk } from '../src/unlock.js';
 import { SIGNUP_LIMITS } from '../src/signup.js';
+import { HEAD_SHA, OTHER_SHA, REPO, fakeGitHub } from '../../../packages/worker-deploy/test/fakes.mjs';
 
 const FAKE_DB_ID = '11111111-2222-3333-4444-555555555555';
 const FAKE_ACCOUNT = { id: 'acc0000000000000000000000000fake', name: 'Example Test Account' };
@@ -153,8 +154,10 @@ function varsAfterDeploy(before, config) {
 // route: one answer for every fetch, or a list answered in order (the last
 // repeats). recheck: the answers to "re-check the route now?", in order.
 // keep: the answer to the keep question, or a list answered in order.
-function harness({ wrangler = mockWrangler(), argv = [], answers = ANSWERS, confirm = 'y', edge = 'y', replaceKey, replaceTicketKey, replaceWorker = 'y', ticketKey = FIXED_TICKET_KEY, randomBytes, route = { status: 405, body: '{"error":"method"}', ray: true }, recheck, pick, confirmOwner = 'y', keep = '' } = {}) {
+function harness({ wrangler = mockWrangler(), argv = [], answers = ANSWERS, confirm = 'y', edge = 'y', replaceKey, replaceTicketKey, replaceWorker = 'y', ticketKey = FIXED_TICKET_KEY, randomBytes, route = { status: 405, body: '{"error":"method"}', ray: true }, recheck, pick, confirmOwner = 'y', keep = '', github = {} } = {}) {
   const lines = [];
+  const log = [];
+  const fake = fakeGitHub({ ...github, log });
   const draws = [FIXED_BYTES, FIXED_SEED_BYTES];
   const files = new Map();
   const fetched = [];
@@ -179,7 +182,9 @@ function harness({ wrangler = mockWrangler(), argv = [], answers = ANSWERS, conf
   const deps = {
     argv,
     root: ROOT,
-    run: wrangler.run,
+    run: (args, opts) => { log.push(`wrangler ${args.join(' ')}`); return wrangler.run(args, opts); },
+    git: fake.git,
+    gh: fake.gh,
     ask,
     write: (text) => lines.push(text),
     randomBytes: randomBytes ?? ((n) => {
@@ -200,7 +205,7 @@ function harness({ wrangler = mockWrangler(), argv = [], answers = ANSWERS, conf
   // ticketKey null leaves the script's own WebCrypto generator in place.
   if (ticketKey !== null) deps.generateTicketKey = async () => ticketKey;
   wrangler.config = () => files.get(path.join(ROOT, 'wrangler.deploy.toml')) ?? '';
-  return { deps, lines, files, fetched, asked, wrangler, output: () => lines.join('\n') };
+  return { deps, lines, files, fetched, asked, wrangler, github: fake, log, output: () => lines.join('\n') };
 }
 
 function assertNoSecretAnywhere(h) {
@@ -213,6 +218,10 @@ function assertNoSecretAnywhere(h) {
     for (const c of h.wrangler.calls) {
       assert.equal(c.args.join(' ').includes(v), false, `argv of ${c.args.slice(0, 2).join(' ')} carries a secret value`);
       assert.equal(JSON.stringify(c.env ?? {}).includes(v), false, 'a child env carries a secret value');
+    }
+    for (const c of h.github.calls) {
+      assert.equal(c.args.join(' ').includes(v), false, `argv of ${c.command} ${c.args[0]} carries a secret value`);
+      assert.equal(JSON.stringify(c.env ?? {}).includes(v), false, `the env of ${c.command} carries a secret value`);
     }
     for (const [file, text] of h.files) assert.equal(text.includes(v), false, `${file} carries a secret value`);
   }
@@ -1709,4 +1718,98 @@ test('the dry run, --help and DEPLOY.md name the keep question, --change and --a
   assert.match(help.join('\n'), /--ask-all/);
   const doc = readFileSync(path.join(ROOT, 'DEPLOY.md'), 'utf8');
   for (const s of ['Press Return to keep all of these', '--change RESEND_KEY', '--ask-all', 'keep_vars = true']) assert.ok(doc.includes(s), `DEPLOY.md says ${s}`);
+});
+
+// The deploy record: what must hold before any wrangler call, and the commit
+// status once the code is live (packages/worker-deploy).
+const DEPLOY_CALL = 'wrangler deploy --config wrangler.deploy.toml';
+const RECORD = 'Deploy recorded on GitHub';
+
+test('a full run checks git and gh before any wrangler call, and records the deploy right after it', async () => {
+  const h = harness();
+  const result = await deploy(h.deps);
+  assert.equal(result.ok, true, h.output());
+  const firstWrangler = h.log.findIndex((c) => c.startsWith('wrangler'));
+  const before = h.log.slice(0, firstWrangler);
+  assert.ok(before.some((c) => c.startsWith('git status')) && before.some((c) => c.startsWith('git fetch')) && before.some((c) => c.startsWith('gh auth status')));
+  const at = h.log.indexOf(DEPLOY_CALL);
+  assert.deepEqual(h.log.slice(at - 2, at), ['git status --porcelain --untracked-files=normal', 'git rev-parse HEAD']);
+  assert.ok(h.log[at + 1].startsWith(`gh api --method POST repos/${REPO}/statuses/${HEAD_SHA}`), 'recorded before any secret is put');
+  assert.ok(h.log[at + 1].includes('context=deploy/horae-zone'));
+  assert.equal(h.github.posts().length, 1);
+  assert.equal(statusOf(result, RECORD), 'PASS');
+  assertNoSecretAnywhere(h);
+});
+
+test('a dirty tree, a HEAD off the main tip or a failed gh check stops the run before any wrangler call', async () => {
+  for (const github of [{ statuses: [' M src/index.js\n'] }, { heads: [OTHER_SHA] }, { authFail: 'signed out' }, { push: false }]) {
+    const h = harness({ github });
+    const result = await deploy(h.deps);
+    assert.equal(result.ok, false);
+    assert.equal(h.wrangler.calls.length, 0, JSON.stringify(github));
+    assert.equal(h.asked.length, 0);
+    assert.equal(h.github.posts().length, 0);
+    assert.match(h.output(), /STOPPED\. .*Nothing was deployed or changed/);
+  }
+});
+
+test('HEAD that moves, or a tree that becomes dirty, after the first check stops the run before wrangler deploy', async () => {
+  for (const github of [{ heads: [HEAD_SHA, OTHER_SHA] }, { statuses: ['', ' M src/index.js\n'] }]) {
+    const h = harness({ github });
+    const result = await deploy(h.deps);
+    assert.equal(result.ok, false);
+    assert.equal(h.log.includes(DEPLOY_CALL), false);
+    assert.equal(h.wrangler.calls.some((c) => c.args[0] === 'secret' && c.args[1] === 'put'), false);
+    assert.equal(h.github.posts().length, 0);
+    assert.match(h.output(), /STOPPED\. .*The Worker was not deployed/);
+  }
+});
+
+test('a failed status write leaves the deploy live, finishes the run and fails its checklist line with the command', async () => {
+  const h = harness({ github: { statusFail: 'HTTP 502: Bad Gateway' } });
+  const result = await deploy(h.deps);
+  assert.equal(result.ok, false, 'the exit code is non-zero');
+  assert.equal(statusOf(result, 'Worker deployed'), 'PASS');
+  assert.equal(statusOf(result, RECORD), 'FAIL');
+  assert.deepEqual(result.checklist.filter((i) => i.status === 'FAIL').map((i) => i.item), [RECORD]);
+  assert.ok(h.output().includes(`gh api --method POST repos/${REPO}/statuses/${HEAD_SHA} -f state=success -f context=deploy/horae-zone`));
+  assertNoSecretAnywhere(h);
+});
+
+test('a wrangler deploy that fails records nothing; a secret that fails to put after it leaves the record in place', async () => {
+  const failing = (match) => {
+    const wrangler = mockWrangler();
+    const { run } = wrangler;
+    return { ...wrangler, run: (args, opts) => (args.slice(0, 2).join(' ') === match ? Promise.resolve({ code: 1, stdout: '', stderr: 'no' }) : run(args, opts)) };
+  };
+  const noDeploy = harness({ wrangler: failing('deploy --config') });
+  assert.equal((await deploy(noDeploy.deps)).ok, false);
+  assert.equal(noDeploy.github.posts().length, 0);
+  const noSecret = harness({ wrangler: failing('secret put') });
+  const result = await deploy(noSecret.deps);
+  assert.equal(result.ok, false);
+  assert.equal(statusOf(result, RECORD), 'PASS');
+});
+
+test('--dry-run, --check-only and --owner-admin run no git or gh, even on a dirty tree off main', async () => {
+  for (const argv of [['--dry-run'], ['--check-only'], ['--owner-admin']]) {
+    const h = harness({ argv, wrangler: mockWrangler({ existingSecrets: SECRET_NAMES, dbPresent: true, admins: ['a1'] }), github: { statuses: [' M a.js\n'], heads: [OTHER_SHA] } });
+    const { readFile } = { readFile: (f) => (f.endsWith('wrangler.deploy.toml') ? 'HZ_TURNSTILE_SITEKEY = "0xFAKEsitekeyFORtests00"' : readFileSync(f, 'utf8')) };
+    const result = await deploy({ ...h.deps, readFile });
+    assert.equal(result.ok, true, `${argv}: ${h.output()}`);
+    assert.deepEqual(h.github.calls, [], argv.join(' '));
+    assert.equal(statusOf(result, RECORD), undefined);
+  }
+});
+
+test('the dry run prints the checks before Step 1 and the status after the deploy', async () => {
+  const h = harness({ argv: ['--dry-run'] });
+  await deploy(h.deps);
+  const out = h.output();
+  assert.ok(out.indexOf('git status --porcelain') < out.indexOf('wrangler --version'));
+  assert.ok(out.indexOf('git fetch') < out.indexOf('wrangler --version'));
+  const at = out.indexOf('wrangler deploy --config');
+  const post = out.indexOf('gh api --method POST');
+  assert.ok(at < post && post < out.indexOf('wrangler secret put'), 'the status comes between the deploy and the secrets');
+  assert.match(out, /context=deploy\/horae-zone/);
 });
