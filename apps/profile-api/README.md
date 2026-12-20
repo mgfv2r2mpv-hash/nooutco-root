@@ -67,9 +67,10 @@ npm run db:remote
 
 # 3. Deploy, from a clean tree at the tip of origin/main, with gh signed in.
 #    bin/deploy.mjs refuses anything else before wrangler runs, deploys
-#    production, then records the commit as the status deploy/profile-api. It
-#    takes no arguments (a preview deploy is wrangler's own command, in
-#    wrangler.toml) and applies no migration.
+#    production, then records the commit as the status deploy/profile-api,
+#    only when wrangler says it uploaded a version (not when one of its
+#    questions is answered no). It takes no arguments (a preview deploy is
+#    wrangler's own command, in wrangler.toml) and applies no migration.
 npm run deploy
 
 # 4. Bind it on the tools Pages project. THIS IS A DASHBOARD STEP, not a repo

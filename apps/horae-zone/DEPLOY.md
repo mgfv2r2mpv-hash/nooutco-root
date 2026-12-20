@@ -18,7 +18,7 @@ Run it from a clean tree at the tip of `origin/main`, with the GitHub CLI signed
 - `gh` is signed out, or its login cannot write commit statuses on this repo;
 - `CLOUDFLARE_ENV` is set in the shell, since wrangler would deploy that environment.
 
-It checks the tree and `HEAD` once more right before `wrangler deploy`. `--dry-run`, `--check-only` and `--owner-admin` deploy no code, so they skip all of this and record nothing.
+It checks the tree and `HEAD` again before the database step, the first that changes anything, and right before `wrangler deploy`. The deploy names the top-level environment itself (`--env=`), so a `CLOUDFLARE_ENV` in a `.env` file does not redirect it. `--dry-run`, `--check-only` and `--owner-admin` deploy no code, so they skip all of this and record nothing.
 
 To see every step and command first, with nothing run, asked, written or fetched:
 

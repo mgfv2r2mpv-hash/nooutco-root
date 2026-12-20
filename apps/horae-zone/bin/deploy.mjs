@@ -93,7 +93,9 @@ export const COMMANDS = Object.freeze({
   d1List: ["d1", "list", "--json"],
   d1Create: ["d1", "create", DATABASE],
   applySchema: ["d1", "execute", DATABASE, "--remote", "--yes", "--file", "schema.sql", "--config", DEPLOY_CONFIG],
-  deploy: ["deploy", "--config", DEPLOY_CONFIG],
+  // The empty --env= is the top-level environment. Without it, a CLOUDFLARE_ENV
+  // in a .env file, which only wrangler reads, deploys another Worker.
+  deploy: ["deploy", "--config", DEPLOY_CONFIG, "--env="],
   secretPut: (name) => ["secret", "put", name, "--config", DEPLOY_CONFIG],
   secretList: ["secret", "list", "--format", "json", "--config", DEPLOY_CONFIG],
   versionView: (id) => ["versions", "view", id, "--name", WORKER, "--json"],
@@ -589,6 +591,7 @@ function dryRun(deps) {
     `  generate: HZ_ACCOUNT_KEY = [masked] (${ACCOUNT_KEY_BYTES} random bytes, base64url)`,
     `  generate: HZ_SEED_KEY = [masked] (${SEED_KEY_BYTES} random bytes, base64url)`,
     "  generate: HZ_TICKET_KEY = [masked] (ECDSA P-256 private key, JWK)",
+    ...record.recheck,
     `Step 3. D1 database "${DATABASE}"`,
     `  ${show(COMMANDS.d1List)}`,
     `  ${show(COMMANDS.d1Create)}   (only when missing, from an empty temp folder)`,
@@ -606,7 +609,7 @@ function dryRun(deps) {
     `  the secret list read in Step 2: an HZ_ACCOUNT_KEY or HZ_SEED_KEY already set is kept unless --new-account-key; a value kept in Step 2 is not put`,
     "  with --new-account-key over an account or seed key that is set (or an unreadable list): prompt, type replace or the run stops",
     "  an HZ_TICKET_KEY already set is kept unless --new-ticket-key; with it over a key that is set: prompt, y replaces it or the run stops",
-    ...record.atDeploy,
+    ...record.recheck,
     `  ${show(COMMANDS.deploy)}`,
     ...record.after,
     ...SECRET_NAMES.map((n) => `  ${put(n)}`),
@@ -649,6 +652,8 @@ export async function deploy(deps) {
     const existing = await secretsBeforeDeploy(ctx, newAccountKey);
     const liveVars = await readLiveVars(ctx, deployments);
     const { values, kept } = await collectAnswers(ctx, full, { existing, liveVars }, flags);
+    // The questions can take a while, and the next step is the first to change anything.
+    await orStop(() => checkUnmoved(full, target.commit), "Nothing was deployed or changed.");
     const configText = await prepareDatabase(ctx, full, values, liveVars ?? {});
     const edgeConfirmed = await edgeRule(ctx, full);
     const deployOut = await deployWorker(ctx, full, values, { existing, kept, newAccountKey, newTicketKey: argv.includes("--new-ticket-key"), target });
