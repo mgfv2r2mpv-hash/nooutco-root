@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -244,7 +244,7 @@ test('dry run prints every step and command, masks secrets and touches nothing',
   assert.match(out, /WRANGLER_LOG_SANITIZE=true/);
   for (const cmd of ['wrangler --version', 'wrangler whoami --json', 'wrangler deployments list --name horae-zone --json', 'wrangler d1 list --json', 'wrangler d1 create horae-zone',
     'wrangler d1 execute horae-zone --remote --yes --file schema.sql --config wrangler.deploy.toml',
-    'wrangler deploy --config wrangler.deploy.toml', 'wrangler secret list --format json --config wrangler.deploy.toml']) {
+    'wrangler deploy --config wrangler.deploy.toml --env=', 'wrangler secret list --format json --config wrangler.deploy.toml']) {
     assert.ok(out.includes(cmd), `dry run lists: ${cmd}`);
   }
   for (const name of SECRET_NAMES) assert.match(out, new RegExp(`wrangler secret put ${name} --config wrangler\\.deploy\\.toml\\s+< stdin: \\[masked\\]`));
@@ -1722,7 +1722,7 @@ test('the dry run, --help and DEPLOY.md name the keep question, --change and --a
 
 // The deploy record: what must hold before any wrangler call, and the commit
 // status once the code is live (packages/worker-deploy).
-const DEPLOY_CALL = 'wrangler deploy --config wrangler.deploy.toml';
+const DEPLOY_CALL = 'wrangler deploy --config wrangler.deploy.toml --env=';
 const RECORD = 'Deploy recorded on GitHub';
 
 test('a full run checks git and gh before any wrangler call, and records the deploy right after it', async () => {
@@ -1753,11 +1753,24 @@ test('a dirty tree, a HEAD off the main tip or a failed gh check stops the run b
   }
 });
 
-test('HEAD that moves, or a tree that becomes dirty, after the first check stops the run before wrangler deploy', async () => {
+test('HEAD that moves, or a tree that becomes dirty, while the values are asked stops the run before the database step', async () => {
   for (const github of [{ heads: [HEAD_SHA, OTHER_SHA] }, { statuses: ['', ' M src/index.js\n'] }]) {
     const h = harness({ github });
     const result = await deploy(h.deps);
     assert.equal(result.ok, false);
+    assert.deepEqual(h.wrangler.calls.filter((c) => ['d1', 'deploy'].includes(c.args[0])).map((c) => c.args.join(' ')), []);
+    assert.equal(h.files.size, 0, 'no config is written');
+    assert.equal(h.github.posts().length, 0);
+    assert.match(h.output(), /STOPPED\. .*Nothing was deployed or changed/);
+  }
+});
+
+test('HEAD that moves, or a tree that becomes dirty, after the database step stops the run before wrangler deploy', async () => {
+  for (const github of [{ heads: [HEAD_SHA, HEAD_SHA, OTHER_SHA] }, { statuses: ['', '', ' M src/index.js\n'] }]) {
+    const h = harness({ github });
+    const result = await deploy(h.deps);
+    assert.equal(result.ok, false);
+    assert.ok(h.wrangler.calls.some((c) => c.args[0] === 'd1'), 'the database step ran');
     assert.equal(h.log.includes(DEPLOY_CALL), false);
     assert.equal(h.wrangler.calls.some((c) => c.args[0] === 'secret' && c.args[1] === 'put'), false);
     assert.equal(h.github.posts().length, 0);
@@ -1808,8 +1821,25 @@ test('the dry run prints the checks before Step 1 and the status after the deplo
   const out = h.output();
   assert.ok(out.indexOf('git status --porcelain') < out.indexOf('wrangler --version'));
   assert.ok(out.indexOf('git fetch') < out.indexOf('wrangler --version'));
+  const recheck = 'git status --porcelain --untracked-files=normal and git rev-parse HEAD again';
+  assert.equal(out.split(recheck).length, 3, 'checked again twice');
+  assert.ok(out.indexOf('Step 2.') < out.indexOf(recheck) && out.indexOf(recheck) < out.indexOf('Step 3.'), 'before the database step');
+  assert.ok(out.lastIndexOf(recheck) > out.indexOf('Step 5.') && out.lastIndexOf(recheck) < out.indexOf(DEPLOY_CALL), 'and before the deploy');
   const at = out.indexOf('wrangler deploy --config');
   const post = out.indexOf('gh api --method POST');
   assert.ok(at < post && post < out.indexOf('wrangler secret put'), 'the status comes between the deploy and the secrets');
   assert.match(out, /context=deploy\/horae-zone/);
+});
+
+// PATH is an empty folder, so no real git, gh or wrangler can start, whatever
+// the script does.
+test('the script run as a program hands the shell to the checks: CLOUDFLARE_ENV stops it', () => {
+  const empty = mkdtempSync(path.join(tmpdir(), 'hz-no-commands-'));
+  try {
+    const res = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'deploy.mjs')], { env: { PATH: empty, CLOUDFLARE_ENV: 'preview' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    assert.equal(res.status, 1, res.stderr);
+    assert.match(res.stdout, /STOPPED\. CLOUDFLARE_ENV is set.*Nothing was deployed or changed/);
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
 });
