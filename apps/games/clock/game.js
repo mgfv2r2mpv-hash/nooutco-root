@@ -700,7 +700,17 @@ function startGame() {
  * Begin a new trial.
  * keepSample=true → repeat trial (same target word, tiles reshuffled, auto-prompted).
  */
+// Award the shared token board for this trial and note that it did, so Retry
+// can take that token back (Retry voids the trial in the data; it must void
+// the token too, or a retried trial could earn a second one).
+function awardTrialToken() {
+  if (!window.__nooutcoTokens) return;
+  window.__nooutcoTokens.award();
+  state.tokenAwardedThisTrial = window.__nooutcoTokens.isEnabled();
+}
+
 function beginTrial(keepSample = false) {
+  state.tokenAwardedThisTrial = false;
   clearAnimTimers();
   state.trialNum++;
   state.trialErrors   = 0;
@@ -1141,7 +1151,7 @@ function recordOutcome() {
 
 function onCorrectClick(slot, tile) {
   state.resolving = true;
-  if (window.__nooutcoTokens) window.__nooutcoTokens.award();
+  awardTrialToken();
   disableAllTiles();
   clearPrompt();
   if (state.timerRunning) { pauseTimer(); state.timerAutoPaused = true; }
@@ -1343,6 +1353,8 @@ function onNextClick() {
 }
 
 function onRetryClick() {
+  if (state.tokenAwardedThisTrial && window.__nooutcoTokens) window.__nooutcoTokens.revokeLast();
+  state.tokenAwardedThisTrial = false;
   if (state.sessionData.length) {
     state.sessionData.pop();
     state.trialNum--;

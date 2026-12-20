@@ -656,7 +656,17 @@ function startGame() {
   beginTrial();
 }
 
+// Award the shared token board for this trial and note that it did, so Retry
+// can take that token back (Retry voids the trial in the data; it must void
+// the token too, or a retried trial could earn a second one).
+function awardTrialToken() {
+  if (!window.__nooutcoTokens) return;
+  window.__nooutcoTokens.award();
+  state.tokenAwardedThisTrial = window.__nooutcoTokens.isEnabled();
+}
+
 function beginTrial(keepTarget = false) {
+  state.tokenAwardedThisTrial = false;
   state.trialNum++;
   state.trialErrors   = 0;
   state.prompted      = false;
@@ -884,7 +894,7 @@ function onTileClick(idx) {
 }
 
 function onCorrectClick(wrapper, tile) {
-  if (window.__nooutcoTokens) window.__nooutcoTokens.award();
+  awardTrialToken();
   disableAllTiles();
   clearPrompt();
   if (state.timerRunning) { pauseTimer(); state.timerAutoPaused = true; }
@@ -1239,6 +1249,8 @@ function onNextClick() {
 }
 
 function onRetryClick() {
+  if (state.tokenAwardedThisTrial && window.__nooutcoTokens) window.__nooutcoTokens.revokeLast();
+  state.tokenAwardedThisTrial = false;
   if (state.sessionData.length) {
     state.sessionData.pop();
     state.trialNum--;

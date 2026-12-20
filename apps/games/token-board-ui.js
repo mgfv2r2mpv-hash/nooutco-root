@@ -119,6 +119,11 @@
         if (finishBtn) finishBtn.hidden = false;
         window.NooutcoReward.celebrate(board);
       },
+      // Retry can take back the token that reached the goal; Finish & SR
+      // only belongs on screen while the bar is actually full.
+      onGoalLost: function () {
+        if (finishBtn) finishBtn.hidden = true;
+      },
     });
 
     wireStarToggle();
