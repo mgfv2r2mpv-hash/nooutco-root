@@ -2,18 +2,38 @@
 // wrangler: nothing here reaches Cloudflare or GitHub.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { deploy } from '../bin/deploy.mjs';
 import { HEAD_SHA, OTHER_SHA, REPO, fakeGitHub } from '../../../packages/worker-deploy/test/fakes.mjs';
 
-function harness({ argv = [], code = 0, env = {}, ...github } = {}) {
+// What wrangler writes to WRANGLER_OUTPUT_FILE_PATH: one JSON object a line,
+// taken from its own `deploy --dry-run` (4.104.0 and 4.147.0). A deploy that
+// uploaded nothing has version_id null.
+const SESSION = '{"type":"wrangler-session","version":1,"wrangler_version":"4.147.0"}\n';
+const deployEntry = (versionId) => `${JSON.stringify({ type: 'deploy', version: 1, worker_name: 'bt-profile-api', version_id: versionId, wrangler_environment: '' })}\n`;
+const UPLOADED = SESSION + deployEntry('0a1b2c3d-0000-4000-8000-000000000000');
+
+/** written: the text wrangler leaves in its output file, or null for no file. */
+function harness({ argv = [], code = 0, env = {}, written = UPLOADED, spawnFail, ...github } = {}) {
   const log = [];
   const lines = [];
+  const outputFiles = [];
   const fake = fakeGitHub({ ...github, log });
-  const wrangler = async (args) => { log.push(`npx ${args.join(' ')}`); return { code }; };
-  return { fake, log, output: () => lines.join('\n'), run: () => deploy({ argv, env, git: fake.git, gh: fake.gh, wrangler, write: (t) => lines.push(t) }) };
+  const wrangler = async (args, opts) => {
+    log.push(`npx ${args.join(' ')}`);
+    const file = opts?.env?.WRANGLER_OUTPUT_FILE_PATH;
+    outputFiles.push(file);
+    if (spawnFail) throw new Error(spawnFail);
+    if (file && written !== null) writeFileSync(file, written);
+    return { code };
+  };
+  return { fake, log, outputFiles, output: () => lines.join('\n'), run: () => deploy({ argv, env, git: fake.git, gh: fake.gh, wrangler, write: (t) => lines.push(t) }) };
 }
-const DEPLOY = 'npx wrangler deploy --config wrangler.toml';
+const DEPLOY = 'npx wrangler deploy --config wrangler.toml --env=';
 
 test('a deploy checks first, runs wrangler once, then records deploy/profile-api on the commit', async () => {
   const h = harness();
@@ -61,6 +81,77 @@ test('a failed deploy records nothing; a failed status write leaves the deploy a
   assert.equal(await unrecorded.run(), 1);
   assert.equal(unrecorded.log.filter((c) => c.startsWith('npx')).length, 1);
   assert.match(unrecorded.output(), /Deploy recorded on GitHub: FAIL .*run this again: gh api --method POST/);
+});
+
+test('wrangler that exits 0 without uploading, as when its question is answered no, is not recorded', async () => {
+  for (const written of [SESSION + deployEntry(null), SESSION + deployEntry(''), SESSION]) {
+    const h = harness({ written });
+    assert.equal(await h.run(), 1, written);
+    assert.equal(h.fake.posts().length, 0);
+    assert.match(h.output(), /wrangler deployed nothing, so nothing was recorded/);
+  }
+});
+
+test('exit 0 with no output file, or one that cannot be read, is not recorded and says the deploy may be live', async () => {
+  for (const written of [null, '', 'not json\n', SESSION + '{"type":"deploy","version_id":"cut off']) {
+    const h = harness({ written });
+    assert.equal(await h.run(), 1, String(written));
+    assert.equal(h.fake.posts().length, 0);
+    assert.match(h.output(), /nothing was recorded/);
+    assert.match(h.output(), /may be live/);
+    assert.ok(h.output().includes('npx wrangler deployments list --config wrangler.toml --env='), h.output());
+    assert.doesNotMatch(h.output(), /deployed nothing/);
+  }
+});
+
+test('the output file sits in a new temp folder that is gone after every outcome', async () => {
+  const runs = [harness(), harness({ written: null }), harness({ written: 'not json' }), harness({ code: 3 }), harness({ statusFail: 'HTTP 502' })];
+  for (const h of runs) await h.run();
+  const crashed = harness({ spawnFail: 'npx is missing' });
+  await assert.rejects(crashed.run(), /npx is missing/);
+  const files = [...runs, crashed].flatMap((h) => h.outputFiles);
+  assert.equal(files.length, 6);
+  for (const file of files) {
+    assert.ok(file?.startsWith(tmpdir()), String(file));
+    assert.equal(existsSync(path.dirname(file)), false, 'the folder is removed');
+  }
+  assert.equal(new Set(files).size, 6);
+});
+
+// The script itself, as npm runs it. PATH holds only these stand-ins, so no
+// real git, gh or npx can start, whatever the script does.
+const STANDINS = {
+  git: `case "$*" in "rev-parse "*) echo ${HEAD_SHA};; "remote "*) echo https://github.com/${REPO}.git;; esac`,
+  gh: `case "$*" in "api -i "*) printf 'HTTP/2.0 200 OK\\nX-Oauth-Scopes: repo\\n\\n{"permissions":{"push":true}}';; esac`,
+  npx: `printf '%s' '${deployEntry('v-1').trim()}' > "$WRANGLER_OUTPUT_FILE_PATH"`,
+};
+function runScript(env) {
+  const bin = mkdtempSync(path.join(tmpdir(), 'deploy-standins-'));
+  const logFile = path.join(bin, 'calls.log');
+  try {
+    for (const [name, body] of Object.entries(STANDINS)) writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> "$CALLS"\n${body}\n`, { mode: 0o755 });
+    const script = fileURLToPath(new URL('../bin/deploy.mjs', import.meta.url));
+    const res = spawnSync(process.execPath, [script], { env: { PATH: bin, CALLS: logFile, ...env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    return { ...res, calls: existsSync(logFile) ? readFileSync(logFile, 'utf8').trim().split('\n') : [] };
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+}
+
+test('the script run as a program hands the shell to the checks: CLOUDFLARE_ENV stops it before any command', () => {
+  const res = runScript({ CLOUDFLARE_ENV: 'preview' });
+  assert.equal(res.status, 1, res.stderr);
+  assert.match(res.stdout, /REFUSED\. CLOUDFLARE_ENV is set/);
+  assert.deepEqual(res.calls, []);
+});
+
+test('the script run as a program gives wrangler the output file, and records what it says was uploaded', () => {
+  const res = runScript({});
+  assert.equal(res.status, 0, `${res.stdout}${res.stderr}`);
+  assert.match(res.stdout, /Deploy recorded on GitHub: PASS/);
+  const at = res.calls.indexOf(DEPLOY);
+  assert.ok(at > 0, res.calls.join('\n'));
+  assert.ok(res.calls[at + 1].startsWith(`gh api --method POST repos/${REPO}/statuses/${HEAD_SHA}`));
 });
 
 test('npm run deploy runs the script, so no deploy skips the record', () => {

@@ -92,8 +92,8 @@ test('git and gh get no Cloudflare, mail or Worker value from the shell', () => 
 });
 
 test('the dry run text names each check and the status, and no commit', () => {
-  const { before, atDeploy, after } = recordDryRun(CONTEXT);
+  const { before, recheck, after } = recordDryRun(CONTEXT);
   assert.match(before.join('\n'), /git status --porcelain[\s\S]*git fetch[\s\S]*gh auth status/);
-  assert.match(atDeploy.join('\n'), /git rev-parse HEAD/);
+  assert.match(recheck.join('\n'), /git rev-parse HEAD/);
   assert.match(after.join('\n'), new RegExp(`gh api --method POST repos/<owner>/<repo>/statuses/<commit> .*context=${CONTEXT}`));
 });
