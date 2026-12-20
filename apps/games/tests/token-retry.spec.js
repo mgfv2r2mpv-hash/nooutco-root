@@ -232,31 +232,39 @@ for (const g of OWN_GAMES) {
 }
 
 const SHARED_GAMES = [
-  { name: 'clock', url: '/clock/' },
-  { name: 'intraverbal', url: '/intraverbal/' },
-  { name: 'patterns', url: '/patterns/' },
-  { name: 'sequences', url: '/sequences/' },
-  { name: 'ffc', url: '/ffc/' },
+  { name: 'clock', url: '/clock/', ns: 'clock' },
+  { name: 'intraverbal', url: '/intraverbal/', ns: 'intraverbal' },
+  { name: 'patterns', url: '/patterns/', ns: 'patterns' },
+  // Sequences has no settings panel for the token board today (its old
+  // #extra-panel was retired), so the board is switched on through its saved
+  // config rather than the checkbox. The Retry path is the same code.
+  { name: 'sequences', url: '/sequences/', ns: 'sequences' },
+  { name: 'ffc', url: '/ffc/', ns: 'ffc' },
 ];
+
+/** Switch the shared board on through its saved config, then reload so the
+ *  controller starts with it. Works whether or not the page shows the checkbox. */
+async function enableBoard(page, ns, goal) {
+  await page.evaluate(({ ns, goal }) => {
+    localStorage.setItem('noaba.tokens.' + ns + '.v1', JSON.stringify({
+      enabled: true, scheduleType: 'FR', scheduleValue: 1,
+      startingTokens: 0, goalTokens: goal, tokenEmoji: '⭐',
+    }));
+  }, { ns, goal });
+  await page.reload();
+  await page.waitForLoadState('networkidle');
+  await page.evaluate(() => {
+    window.__nooutcoTokens.startSession();
+    window.beginTrial = () => { state.tokenAwardedThisTrial = false; };
+  });
+}
 
 for (const g of SHARED_GAMES) {
   test.describe(`${g.name}: Retry takes back the voided trial's token`, () => {
     test.beforeEach(async ({ page }) => { await freshPage(page, g.url); });
 
-    async function enableBoard(page, goal) {
-      await page.evaluate((goal) => {
-        const chk = document.getElementById('chk-token-board');
-        if (!chk.checked) { chk.checked = true; chk.dispatchEvent(new Event('change', { bubbles: true })); }
-        const goalInp = document.getElementById('inp-goal-tokens');
-        goalInp.value = String(goal);
-        goalInp.dispatchEvent(new Event('change', { bubbles: true }));
-        window.__nooutcoTokens.startSession();
-        window.beginTrial = () => { state.tokenAwardedThisTrial = false; };
-      }, goal);
-    }
-
     test('earn, Retry, earn again leaves one token', async ({ page }) => {
-      await enableBoard(page, 10);
+      await enableBoard(page, g.ns, 10);
       const r = await page.evaluate(() => {
         state.tokenAwardedThisTrial = false;
         awardTrialToken();
@@ -272,7 +280,7 @@ for (const g of SHARED_GAMES) {
     });
 
     test('Retry of a trial that earned nothing leaves the bar as it was', async ({ page }) => {
-      await enableBoard(page, 10);
+      await enableBoard(page, g.ns, 10);
       const r = await page.evaluate(() => {
         state.tokenAwardedThisTrial = false;
         awardTrialToken();
