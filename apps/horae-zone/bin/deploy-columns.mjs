@@ -29,10 +29,10 @@
  * column's type, NOT NULL or DEFAULT out of the SQL text.
  */
 import { DatabaseSync } from "node:sqlite";
-import { DATABASE, DEPLOY_CONFIG, parseJson, schemaTables } from "./deploy-parts.mjs";
+import { DATABASE, DEPLOY_CONFIG, TOP_LEVEL, parseJson, schemaTables } from "./deploy-parts.mjs";
 
 // The same shape as every other remote read and write in the script.
-const sql = (command) => ["d1", "execute", DATABASE, "--remote", "--json", "--command", command, "--config", DEPLOY_CONFIG];
+const sql = (command) => ["d1", "execute", DATABASE, "--remote", "--json", "--command", command, "--config", DEPLOY_CONFIG, TOP_LEVEL];
 
 export const COLUMN_COMMANDS = Object.freeze({
   // The first pass: schema.sql's CREATE TABLE statements alone (tableStatements).

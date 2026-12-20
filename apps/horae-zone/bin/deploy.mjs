@@ -72,7 +72,7 @@ import { OWNER_ADMIN_FLAG, ownerAdminStep, ownerAdminDryRun } from "./deploy-adm
 import { COLUMN_COMMANDS, reconcileColumns, tableStatements } from "./deploy-columns.mjs";
 import { ASK_ALL_FLAG, KEEP_QUESTION, changeFlag, chooseAsked, currentVersionId, plainVars } from "./deploy-keep.mjs";
 import {
-  CATALOG, SECRET_NAMES, DATABASE, HOSTNAME, DEPLOY_CONFIG, CRON, ACCOUNT_KEY_BYTES, SEED_KEY_BYTES,
+  CATALOG, SECRET_NAMES, DATABASE, HOSTNAME, DEPLOY_CONFIG, TOP_LEVEL, CRON, ACCOUNT_KEY_BYTES, SEED_KEY_BYTES,
   LineReader, deployConfig, scrub, parseJson, findDatabaseId, schemaTables, renderChecklist, ticketKeyJwk, isChallenge, isTurnstileKey,
 } from "./deploy-parts.mjs";
 
@@ -88,18 +88,16 @@ const CHILD_ENV = Object.freeze({ WRANGLER_LOG_SANITIZE: "true" });
 
 export const COMMANDS = Object.freeze({
   version: ["--version"],
-  whoami: ["whoami", "--json"],
-  deployments: ["deployments", "list", "--name", WORKER, "--json"],
-  d1List: ["d1", "list", "--json"],
-  d1Create: ["d1", "create", DATABASE],
-  applySchema: ["d1", "execute", DATABASE, "--remote", "--yes", "--file", "schema.sql", "--config", DEPLOY_CONFIG],
-  // The empty --env= is the top-level environment. Without it, a CLOUDFLARE_ENV
-  // in a .env file, which only wrangler reads, deploys another Worker.
-  deploy: ["deploy", "--config", DEPLOY_CONFIG, "--env="],
-  secretPut: (name) => ["secret", "put", name, "--config", DEPLOY_CONFIG],
-  secretList: ["secret", "list", "--format", "json", "--config", DEPLOY_CONFIG],
-  versionView: (id) => ["versions", "view", id, "--name", WORKER, "--json"],
-  tables: ["d1", "execute", DATABASE, "--remote", "--json", "--command", "SELECT name FROM sqlite_master WHERE type='table'", "--config", DEPLOY_CONFIG],
+  whoami: ["whoami", "--json", TOP_LEVEL],
+  deployments: ["deployments", "list", "--name", WORKER, "--json", TOP_LEVEL],
+  d1List: ["d1", "list", "--json", TOP_LEVEL],
+  d1Create: ["d1", "create", DATABASE, TOP_LEVEL],
+  applySchema: ["d1", "execute", DATABASE, "--remote", "--yes", "--file", "schema.sql", "--config", DEPLOY_CONFIG, TOP_LEVEL],
+  deploy: ["deploy", "--config", DEPLOY_CONFIG, TOP_LEVEL],
+  secretPut: (name) => ["secret", "put", name, "--config", DEPLOY_CONFIG, TOP_LEVEL],
+  secretList: ["secret", "list", "--format", "json", "--config", DEPLOY_CONFIG, TOP_LEVEL],
+  versionView: (id) => ["versions", "view", id, "--name", WORKER, "--json", TOP_LEVEL],
+  tables: ["d1", "execute", DATABASE, "--remote", "--json", "--command", "SELECT name FROM sqlite_master WHERE type='table'", "--config", DEPLOY_CONFIG, TOP_LEVEL],
 });
 
 // The command words before the first flag, e.g. "secret put RESEND_KEY".

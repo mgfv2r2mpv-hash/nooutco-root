@@ -116,7 +116,7 @@ changes an existing table is a dated file in `migrations/`, run once:
 
 ```bash
 npx wrangler d1 execute bt-profiles --local  --file migrations/<name>.sql
-npx wrangler d1 execute bt-profiles --remote --file migrations/<name>.sql
+npx wrangler d1 execute bt-profiles --remote --file migrations/<name>.sql --env=
 ```
 
 Write them so a second run **fails on its first statement**. SQLite refuses to
@@ -145,8 +145,8 @@ scheduled run still executes and still logs what it would have sent, it just
 does not deliver.
 
 ```sh
-npx wrangler secret put RESEND_API_KEY   --config apps/profile-api/wrangler.toml
-npx wrangler secret put AUDIT_TO_EMAIL   --config apps/profile-api/wrangler.toml   # optional, defaults to the maintainer
+npx wrangler secret put RESEND_API_KEY   --config apps/profile-api/wrangler.toml --env=
+npx wrangler secret put AUDIT_TO_EMAIL   --config apps/profile-api/wrangler.toml --env=   # optional, defaults to the maintainer
 ```
 
 The from address is `noreply@nooutco.me`, matching the sender the tools worker

@@ -24,7 +24,7 @@
  * Nothing here reads or prints a secret: the statements carry account ids
  * and times only.
  */
-import { DATABASE, DEPLOY_CONFIG, parseJson } from "./deploy-parts.mjs";
+import { DATABASE, DEPLOY_CONFIG, TOP_LEVEL, parseJson } from "./deploy-parts.mjs";
 
 export const OWNER_ADMIN_FLAG = "--owner-admin";
 export const ACCOUNTS_SHOWN = 10;
@@ -32,7 +32,7 @@ export const ACCOUNTS_SHOWN = 10;
 const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ITEM = "Owner as administrator";
 
-const sql = (command) => ["d1", "execute", DATABASE, "--remote", "--json", "--command", command, "--config", DEPLOY_CONFIG];
+const sql = (command) => ["d1", "execute", DATABASE, "--remote", "--json", "--command", command, "--config", DEPLOY_CONFIG, TOP_LEVEL];
 
 export const ADMIN_COMMANDS = Object.freeze({
   adminCount: sql("SELECT COUNT(*) AS admins FROM role WHERE role = 'admin'"),

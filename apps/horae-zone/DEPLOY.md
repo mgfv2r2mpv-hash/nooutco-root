@@ -18,7 +18,7 @@ Run it from a clean tree at the tip of `origin/main`, with the GitHub CLI signed
 - `gh` is signed out, or its login cannot write commit statuses on this repo;
 - `CLOUDFLARE_ENV` is set in the shell, since wrangler would deploy that environment.
 
-It checks the tree and `HEAD` again before the database step, the first that changes anything, and right before `wrangler deploy`. The deploy names the top-level environment itself (`--env=`), so a `CLOUDFLARE_ENV` in a `.env` file does not redirect it. `--dry-run`, `--check-only` and `--owner-admin` deploy no code, so they skip all of this and record nothing.
+It checks the tree and `HEAD` again before the database step, the first that changes anything, and right before `wrangler deploy`. Every wrangler command it runs, except `wrangler --version`, names the top-level environment itself (`--env=`), so a `CLOUDFLARE_ENV` in a `.env` file does not redirect a deploy, a secret or a database step. `--dry-run`, `--check-only` and `--owner-admin` deploy no code, so they skip all of this and record nothing.
 
 To see every step and command first, with nothing run, asked, written or fetched:
 
@@ -164,7 +164,7 @@ The database keeps no address in the clear, so the lock is found by its time. Fr
 
    ```
    cd apps/horae-zone
-   wrangler d1 execute horae-zone --remote --config wrangler.deploy.toml --command "SELECT account_id, locked_at FROM account_lock ORDER BY locked_at DESC"
+   wrangler d1 execute horae-zone --remote --config wrangler.deploy.toml --env= --command "SELECT account_id, locked_at FROM account_lock ORDER BY locked_at DESC"
    ```
 
    `locked_at` is milliseconds since 1970 (UTC). Pick the row whose time matches the owner's "account locked" note. When more than one row is near that time, stop and do not guess.
@@ -172,7 +172,7 @@ The database keeps no address in the clear, so the lock is found by its time. Fr
 2. Delete that one row, the same statement `unlockAccount` in `src/account-lock.js` runs, with the id from step 1 in place of `ACCOUNT_ID`:
 
    ```
-   wrangler d1 execute horae-zone --remote --config wrangler.deploy.toml --command "DELETE FROM account_lock WHERE account_id = 'ACCOUNT_ID' RETURNING account_id"
+   wrangler d1 execute horae-zone --remote --config wrangler.deploy.toml --env= --command "DELETE FROM account_lock WHERE account_id = 'ACCOUNT_ID' RETURNING account_id"
    ```
 
    One row back means the account is unlocked; no row means the id did not match and nothing changed. The owner's devices then answer as before, the PIN included (unlocking resets no PIN and reopens no closed PIN or code entry, which keep their own emailed links).
