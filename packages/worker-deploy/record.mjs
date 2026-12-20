@@ -94,7 +94,7 @@ export async function checkBeforeDeploy({ git, gh, env = {} }) {
   return { commit, repo };
 }
 
-/** Right before `wrangler deploy`: the tree is still the one that was checked. */
+/** Right before a step that changes something: the tree is still the one that was checked. */
 export async function checkUnmoved({ git }, commit) {
   await refuseDirtyTree(git);
   const head = await commitId(git, HEAD_ARGS);
@@ -125,7 +125,7 @@ export function recordDryRun(context) {
       line('git', FETCH_ARGS, 'then: HEAD must be exactly the tip of origin/main, or the run stops'),
       line('gh', AUTH_ARGS, 'then: the login must be able to write commit statuses, or the run stops'),
     ],
-    atDeploy: [`  ${show('git', STATUS_ARGS)} and ${show('git', HEAD_ARGS)} again: a change or a moved HEAD stops here, before the Worker deploys`],
+    recheck: [`  ${show('git', STATUS_ARGS)} and ${show('git', HEAD_ARGS)} again: a change or a moved HEAD stops here`],
     after: [`  gh ${statusArgs({ commit: '<commit>', repo: '<owner>/<repo>', context }).join(' ')}   the commit checked first; a failure leaves the deploy live and fails the checklist line "${RECORD_ITEM}"`],
   };
 }
