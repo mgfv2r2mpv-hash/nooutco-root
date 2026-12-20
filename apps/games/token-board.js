@@ -18,7 +18,10 @@
  *   opts.namespace  string   localStorage key suffix (required, e.g. 'emotionID')
  *   opts.onGoal()            fired once when currentTokens first reaches goal
  *   opts.onAward(n)          fired after each awarded trial (n = currentTokens)
+ *   opts.onGoalLost()        fired when revokeLast() takes the bar back below goal
  *   controller.award()       call on each correct/independent trial
+ *   controller.revokeLast()  undo the most recent award() (Retry voids a trial);
+ *                            returns true if there was one to undo
  *   controller.startSession()reset tokens to starting + re-pick random emoji
  *   controller.reset()       alias for startSession
  *   controller.isEnabled()   boolean
@@ -56,9 +59,13 @@
    * never later. Subsequent gaps are capped at 2*value - 1, keeping the window
    * symmetric about the mean and bounding the worst case anyone can sit
    * through. A VR2 can therefore never run more than 3 trials dry.
+   *
+   * VR 1 is a ratio of one and pays on every trial, the same as FR 1. It used
+   * to be floored to VR 2; the maintainer ruled that VR 1 means every trial.
    */
   function nextVRGap(value, trialsCompleted, delivered) {
-    const n = Math.max(2, Math.round(value) || 2);
+    const n = Math.max(1, Math.round(value) || 1);
+    if (n === 1) return 1;
     const lo = 1;
     const hi = delivered === 0 ? n : 2 * n - 1;
     const ideal = n * (delivered + 1) - trialsCompleted;
@@ -74,6 +81,7 @@
     const KEY = 'noaba.tokens.' + namespace + '.v1';
     const onGoal = typeof opts.onGoal === 'function' ? opts.onGoal : function () {};
     const onAward = typeof opts.onAward === 'function' ? opts.onAward : function () {};
+    const onGoalLost = typeof opts.onGoalLost === 'function' ? opts.onGoalLost : function () {};
 
     const el = {
       chk: $('chk-token-board'),
@@ -105,6 +113,10 @@
       vrDelivered: 0,   // VR deliveries this session (uncapped by goalTokens)
       goalFired: false,
     };
+
+    // State as it stood just before the most recent award(), so Retry can void
+    // that trial's token. One level deep: only the latest trial can be retried.
+    let lastSnapshot = null;
 
     function load() {
       try {
@@ -140,6 +152,7 @@
     }
 
     function startSession() {
+      lastSnapshot = null;
       run.trialsCompleted = 0;
       run.vrDelivered = 0;
       run.goalFired = false;
@@ -172,13 +185,35 @@
     }
 
     function award() {
-      if (!cfg.enabled) return;
+      if (!cfg.enabled) {
+        lastSnapshot = null;
+        return;
+      }
+      lastSnapshot = {
+        currentTokens: run.currentTokens,
+        trialsCompleted: run.trialsCompleted,
+        vrNextAt: run.vrNextAt,
+        vrDelivered: run.vrDelivered,
+        goalFired: run.goalFired,
+      };
       run.trialsCompleted++;
       if (shouldAward() && run.currentTokens < cfg.goalTokens) {
         run.currentTokens++;
         onAward(run.currentTokens);
       }
       render();
+    }
+
+    function revokeLast() {
+      if (!lastSnapshot) return false;
+      const wasMet = run.currentTokens >= cfg.goalTokens;
+      Object.assign(run, lastSnapshot);
+      lastSnapshot = null;
+      const nowMet = run.currentTokens >= cfg.goalTokens;
+      if (el.board) el.board.classList.toggle('goal-reached', cfg.enabled && nowMet);
+      render();
+      if (wasMet && !nowMet) onGoalLost();
+      return true;
     }
 
     function render() {
@@ -230,6 +265,7 @@
         el.starting.value = cfg.startingTokens;
         run.currentTokens = cfg.startingTokens;
         run.goalFired = false;
+        lastSnapshot = null;
         save();
         render();
       });
@@ -237,6 +273,7 @@
         cfg.goalTokens = parseInt(el.goal.value, 10) || 10;
         el.goal.value = cfg.goalTokens;
         run.goalFired = false;
+        lastSnapshot = null;
         save();
         render();
       });
@@ -260,6 +297,7 @@
 
     return {
       award,
+      revokeLast,
       startSession,
       reset: startSession,
       render,
@@ -270,5 +308,5 @@
     };
   }
 
-  window.NooutcoTokens = { create };
+  window.NooutcoTokens = { create, nextVRGap };
 })();

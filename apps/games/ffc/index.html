@@ -379,6 +379,7 @@
           finishBtn.hidden = false;
           NooutcoReward.celebrate(document.getElementById('token-board'));
         },
+        onGoalLost: function () { finishBtn.hidden = true; },
       });
       finishBtn.addEventListener('click', function () {
         NooutcoReward.openSR({ minutes: 5, onBack: function () {

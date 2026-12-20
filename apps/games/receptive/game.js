@@ -118,8 +118,10 @@ const state = {
   chosenEmoji:       '⭐',
   currentTokens:     0,
   trialsCompleted:   0,
-  vr_schedule:       [],
-  vr_scheduleTrial:  0,
+  vrNextAt:          0,
+  vrDelivered:       0,
+  tokenSnapshot:     null,
+  tokenAwardedThisTrial: false,
 
   // Per-topic target filters: { topic: [srcPaths] } - empty array = no filter
   targetFilters: {},
@@ -615,6 +617,7 @@ function bindEvents() {
   });
   el.inpStartingTokens.addEventListener('change', () => {
     state.startingTokens = parseInt(el.inpStartingTokens.value) || 0;
+    state.tokenSnapshot = null;
     saveSettings();
   });
   el.inpGoalTokens.addEventListener('change', () => {
@@ -781,6 +784,7 @@ function startGame() {
  */
 function beginTrial(keepSample = false) {
   state.trialNum++;
+  state.tokenAwardedThisTrial = false;
   state.trialErrors   = 0;
   state.prompted      = false;
   state.autoPrompted  = false;
@@ -1162,6 +1166,7 @@ function onNextClick() {
 }
 
 function onRetryClick() {
+  revokeTrialTokens();
   if (state.sessionData.length) {
     state.sessionData.pop();
     state.trialNum--;
@@ -1355,37 +1360,39 @@ function initializeTokenBoard() {
   }
 
   state.trialsCompleted = 0;
-  state.vr_scheduleTrial = 0;
-  if (state.scheduleType === 'VR') {
-    state.vr_schedule = generateVRSchedule(1000, state.scheduleValue);
-  }
+  state.vrDelivered = 0;
+  // Draw the opening gap now so the first token lands within `value` trials.
+  state.vrNextAt = state.scheduleType === 'VR' ? nextVRGap(0, 0) : 0;
+  state.tokenSnapshot = null;
+  state.tokenAwardedThisTrial = false;
 
   state.currentTokens = state.startingTokens;
   el.tokenBoard.hidden = false;
   renderTokenBoard();
 }
 
-function generateVRSchedule(numTrials, vrValue) {
-  const itemsPerChunk = Math.ceil(vrValue);
-  const reinforcementIndices = [];
-
-  for (let i = 0; i < numTrials; i += itemsPerChunk) {
-    const chunkEnd = Math.min(i + itemsPerChunk, numTrials);
-    const randomPos = Math.floor(Math.random() * (chunkEnd - i)) + i;
-    reinforcementIndices.push(randomPos);
-  }
-
-  return reinforcementIndices.sort((a, b) => a - b);
+// Variable Ratio gaps come from the shared token board (token-board.js), so
+// this game draws them exactly as the others do. That replaces a local copy
+// whose 0-based schedule never matched the 1-based trial counter: VR 1 never
+// paid, and higher values could run a whole round without a token. VR 1 now
+// pays on every trial.
+function nextVRGap(trialsCompleted, delivered) {
+  return NooutcoTokens.nextVRGap(state.scheduleValue, trialsCompleted, delivered);
 }
 
 function shouldAwardTokens() {
   if (state.scheduleType === 'FR') {
     return state.trialsCompleted % state.scheduleValue === 0;
   } else if (state.scheduleType === 'VR') {
-    if (state.vr_scheduleTrial < state.vr_schedule.length) {
-      return state.trialsCompleted === state.vr_schedule[state.vr_scheduleTrial];
+    // `>=`, not `===`: an equality test strands the pointer on any drift and
+    // the board silently stops paying.
+    if (!state.vrNextAt || state.vrNextAt < 1) {
+      state.vrNextAt = state.trialsCompleted + nextVRGap(state.trialsCompleted, state.vrDelivered);
     }
-    return false;
+    if (state.trialsCompleted < state.vrNextAt) return false;
+    state.vrDelivered++;
+    state.vrNextAt = state.trialsCompleted + nextVRGap(state.trialsCompleted, state.vrDelivered);
+    return true;
   }
   return false;
 }
@@ -1393,17 +1400,33 @@ function shouldAwardTokens() {
 function awardTokensForTrial() {
   if (!state.tokenBoardEnabled) return;
 
-  state.trialsCompleted++;
+  // Keep the board as it stood before this trial, so Retry can void it.
+  state.tokenSnapshot = {
+    currentTokens: state.currentTokens,
+    trialsCompleted: state.trialsCompleted,
+    vrNextAt: state.vrNextAt,
+    vrDelivered: state.vrDelivered,
+  };
+  state.tokenAwardedThisTrial = true;
 
+  state.trialsCompleted++;
   if (shouldAwardTokens()) {
     if (state.currentTokens < state.goalTokens) {
       state.currentTokens++;
-      if (state.scheduleType === 'VR') {
-        state.vr_scheduleTrial++;
-      }
     }
   }
 
+  renderTokenBoard();
+  saveSettings();
+}
+
+// Retry voids the trial in the data; it voids that trial's token too, so a
+// retried trial can never earn a second one.
+function revokeTrialTokens() {
+  if (!state.tokenAwardedThisTrial || !state.tokenSnapshot) return;
+  Object.assign(state, state.tokenSnapshot);
+  state.tokenSnapshot = null;
+  state.tokenAwardedThisTrial = false;
   renderTokenBoard();
   saveSettings();
 }
