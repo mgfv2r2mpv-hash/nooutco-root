@@ -7,6 +7,7 @@ name: Horae Zone Tests
 # The service imports packages/account-engine's src (sameHex, the mailer,
 # signedBytes), so an engine change runs these too; those files need no
 # install. The shared signed-bytes vector is read by the service tests too.
+# Its deploy script uses packages/worker-deploy, whose tests run here as well.
 #
 # No install step, like profile-api-test.yml: the service has no dependencies
 # and no lockfile, and `npm ci` fails without one. It does not use the PIN
@@ -22,6 +23,7 @@ on:
       - 'packages/account-engine/src/**'
       - 'packages/account-engine/vendor/**'
       - 'packages/account-engine/test/fixtures/signed-bytes-vector.json'
+      - 'packages/worker-deploy/**'
       - '.github/workflows/horae-zone-test.yml'
   pull_request:
     branches: [main, dev]
@@ -31,6 +33,7 @@ on:
       - 'packages/account-engine/src/**'
       - 'packages/account-engine/vendor/**'
       - 'packages/account-engine/test/fixtures/signed-bytes-vector.json'
+      - 'packages/worker-deploy/**'
       - '.github/workflows/horae-zone-test.yml'
 
 defaults:
@@ -70,4 +73,4 @@ jobs:
           node-version: '22'
 
       - name: Run tests
-        run: node --test "test/*.test.mjs"
+        run: node --test "test/*.test.mjs" "../../packages/worker-deploy/test/*.test.mjs"

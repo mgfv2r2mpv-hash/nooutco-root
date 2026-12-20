@@ -8,17 +8,20 @@ name: Profile API Tests
 # No install step and no matrix: the tests are plain `node --test` over two
 # pure modules with zero dependencies, which is deliberate - this repo has no
 # build step and the profile Worker does not introduce one.
+# Its deploy script uses packages/worker-deploy, whose tests run here as well.
 
 on:
   push:
     branches: [main, dev]
     paths:
       - 'apps/profile-api/**'
+      - 'packages/worker-deploy/**'
       - '.github/workflows/profile-api-test.yml'
   pull_request:
     branches: [main, dev]
     paths:
       - 'apps/profile-api/**'
+      - 'packages/worker-deploy/**'
       - '.github/workflows/profile-api-test.yml'
 
 defaults:
@@ -55,4 +58,4 @@ jobs:
       # tests and a green run, which is worse. package.json's test script has
       # carried the flag for exactly this reason; this line had drifted from it.
       - name: Run unit tests
-        run: node --test --test-concurrency=1 "test/*.test.js"
+        run: node --test --test-concurrency=1 "test/*.test.js" "../../packages/worker-deploy/test/*.test.mjs"

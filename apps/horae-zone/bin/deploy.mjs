@@ -31,6 +31,12 @@
  * Step 2 lists the stored names and one question, where Return keeps them all,
  * replaces the prompt for every value.
  *
+ * Before any of it, a deploy needs a clean tree at the tip of origin/main and a
+ * gh login that can write commit statuses; once the Worker is live, the script
+ * records the commit it came from as the status deploy/horae-zone
+ * (packages/worker-deploy/record.mjs). --dry-run, --check-only and
+ * --owner-admin deploy no code, so they neither check nor record.
+ *
  * Steps: print `wrangler --version`; confirm the Cloudflare account, and a
  * y before replacing a Worker already named horae-zone there; ask the values only the owner has
  * (the Resend key on a hidden prompt); create or find the D1 database, write
@@ -61,6 +67,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { DeployRefused, checkBeforeDeploy, checkUnmoved, commandRunner, recordDeploy, recordDryRun } from "../../../packages/worker-deploy/record.mjs";
 import { OWNER_ADMIN_FLAG, ownerAdminStep, ownerAdminDryRun } from "./deploy-admin.mjs";
 import { COLUMN_COMMANDS, reconcileColumns, tableStatements } from "./deploy-columns.mjs";
 import { ASK_ALL_FLAG, KEEP_QUESTION, changeFlag, chooseAsked, currentVersionId, plainVars } from "./deploy-keep.mjs";
@@ -74,6 +81,7 @@ const ROUTE_WAIT_MS = 10_000;
 const ANSWER_TRIES = 3;
 const TAIL_LINES = 15;
 const WORKER = "horae-zone";
+const STATUS_CONTEXT = "deploy/horae-zone";
 // Set last on every wrangler child, so a shell with WRANGLER_LOG_SANITIZE=false
 // cannot turn off wrangler's own log redaction for this run.
 const CHILD_ENV = Object.freeze({ WRANGLER_LOG_SANITIZE: "true" });
@@ -174,6 +182,17 @@ function makeContext(deps) {
     return clean;
   };
   return ctx;
+}
+
+// A refusal from the shared checks stops the run like any other Stop, with
+// what was left untouched at that point.
+async function orStop(check, untouched) {
+  try {
+    return await check();
+  } catch (err) {
+    if (err instanceof DeployRefused) throw new Stop(`${err.message} ${untouched}`);
+    throw err;
+  }
 }
 
 // Printed first, so a report of the run says which wrangler made it; a
@@ -419,7 +438,7 @@ const KEPT = Object.freeze({
 // every ticket already issued, so a rerun keeps each one already set unless
 // its flag says otherwise. An unreadable list (null) only gets this far under
 // a confirmed --new-account-key, and then all three are put.
-async function deployWorker(ctx, deps, values, { existing, kept, newAccountKey, newTicketKey }) {
+async function deployWorker(ctx, deps, values, { existing, kept, newAccountKey, newTicketKey, target }) {
   ctx.say("Step 5. Deploy the Worker, then put each secret");
   if (newAccountKey && (existing === null || ACCOUNT_FLAG_KEYS.some((n) => existing.has(n)))) await confirmReplaceKey(ctx, deps, existing);
   if (newTicketKey && (existing === null || existing.has("HZ_TICKET_KEY"))) await confirmReplaceTicketKey(ctx, deps, existing);
@@ -432,8 +451,12 @@ async function deployWorker(ctx, deps, values, { existing, kept, newAccountKey, 
   // before the deploy rather than put an empty one.
   const unset = SECRET_NAMES.filter((n) => !keep.has(n) && typeof values[n] !== "string");
   if (unset.length > 0) throw new Stop(`no value for ${unset.join(", ")}; nothing was deployed. Rerun with --change ${unset.join(",")}`);
+  await orStop(() => checkUnmoved(deps, target.commit), "The Worker was not deployed.");
   const out = await ctx.wrangler(COMMANDS.deploy);
   ctx.item("Worker deployed", "PASS", `horae-zone, route ${HOSTNAME} (Custom domain)`);
+  // Recorded at once: the code is live now, whatever a later step does.
+  const record = await recordDeploy(deps, { ...target, context: STATUS_CONTEXT });
+  ctx.item(record.item, record.status, record.detail);
   for (const name of SECRET_NAMES) {
     if (keep.has(name)) {
       if (KEPT[name]) ctx.say(KEPT[name]);
@@ -545,9 +568,12 @@ async function runChecks(ctx, deps, { deployOut, edgeConfirmed, configText, chec
 function dryRun(deps) {
   const say = deps.write;
   const put = (name) => `${show(COMMANDS.secretPut(name))}   < stdin: [masked]`;
+  const record = recordDryRun(STATUS_CONTEXT);
   [
     "DRY RUN: nothing is run, asked, written or fetched. Secret values are shown as [masked].",
     "Every wrangler call runs with WRANGLER_LOG_SANITIZE=true.",
+    "Before any wrangler call: the tree and the GitHub login",
+    ...record.before,
     `  ${show(COMMANDS.version)}   printed first; a missing wrangler stops here`,
     "Step 1. Cloudflare account",
     `  ${show(COMMANDS.whoami)}   then: confirm the account name (prompt)`,
@@ -580,7 +606,9 @@ function dryRun(deps) {
     `  the secret list read in Step 2: an HZ_ACCOUNT_KEY or HZ_SEED_KEY already set is kept unless --new-account-key; a value kept in Step 2 is not put`,
     "  with --new-account-key over an account or seed key that is set (or an unreadable list): prompt, type replace or the run stops",
     "  an HZ_TICKET_KEY already set is kept unless --new-ticket-key; with it over a key that is set: prompt, y replaces it or the run stops",
+    ...record.atDeploy,
     `  ${show(COMMANDS.deploy)}`,
+    ...record.after,
     ...SECRET_NAMES.map((n) => `  ${put(n)}`),
     ...ownerAdminDryRun(show),
     "  (A5c: the admin routes need the role; the first administrator is set once)",
@@ -612,6 +640,7 @@ export async function deploy(deps) {
   return finish(ctx, async () => {
     const flags = { change: changeOrStop(argv), askAll: argv.includes(ASK_ALL_FLAG) };
     const newAccountKey = argv.includes("--new-account-key");
+    const target = await orStop(() => checkBeforeDeploy(full), "Nothing was deployed or changed.");
     await wranglerVersion(ctx);
     await confirmAccount(ctx, full);
     const deployments = await confirmWorker(ctx, full);
@@ -622,7 +651,7 @@ export async function deploy(deps) {
     const { values, kept } = await collectAnswers(ctx, full, { existing, liveVars }, flags);
     const configText = await prepareDatabase(ctx, full, values, liveVars ?? {});
     const edgeConfirmed = await edgeRule(ctx, full);
-    const deployOut = await deployWorker(ctx, full, values, { existing, kept, newAccountKey, newTicketKey: argv.includes("--new-ticket-key") });
+    const deployOut = await deployWorker(ctx, full, values, { existing, kept, newAccountKey, newTicketKey: argv.includes("--new-ticket-key"), target });
     await ownerAdminStep(ctx, full);
     await runChecks(ctx, full, { deployOut, edgeConfirmed, configText });
   });
@@ -699,10 +728,14 @@ export function runWrangler(args, { input, cwd, env } = {}) {
 
 async function main() {
   const reader = new LineReader(process.stdin, process.stdout);
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
   const result = await deploy({
     argv: process.argv.slice(2),
-    root: path.join(path.dirname(fileURLToPath(import.meta.url)), ".."),
+    root,
+    env: process.env,
     run: runWrangler,
+    git: commandRunner("git", root),
+    gh: commandRunner("gh", root),
     ask: (q) => reader.ask(q),
     accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
     write: (text) => process.stdout.write(`${text}\n`),

@@ -1794,7 +1794,7 @@ test('a wrangler deploy that fails records nothing; a secret that fails to put a
 test('--dry-run, --check-only and --owner-admin run no git or gh, even on a dirty tree off main', async () => {
   for (const argv of [['--dry-run'], ['--check-only'], ['--owner-admin']]) {
     const h = harness({ argv, wrangler: mockWrangler({ existingSecrets: SECRET_NAMES, dbPresent: true, admins: ['a1'] }), github: { statuses: [' M a.js\n'], heads: [OTHER_SHA] } });
-    const { readFile } = { readFile: (f) => (f.endsWith('wrangler.deploy.toml') ? 'HZ_TURNSTILE_SITEKEY = "0xFAKEsitekeyFORtests00"' : readFileSync(f, 'utf8')) };
+    const readFile = (f) => (f.endsWith('wrangler.deploy.toml') ? 'HZ_TURNSTILE_SITEKEY = "0xFAKEsitekeyFORtests00"' : readFileSync(f, 'utf8'));
     const result = await deploy({ ...h.deps, readFile });
     assert.equal(result.ok, true, `${argv}: ${h.output()}`);
     assert.deepEqual(h.github.calls, [], argv.join(' '));

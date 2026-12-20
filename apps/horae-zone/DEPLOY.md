@@ -11,6 +11,15 @@ cd apps/horae-zone
 node bin/deploy.mjs
 ```
 
+Run it from a clean tree at the tip of `origin/main`, with the GitHub CLI signed in (`gh auth status`). Before any wrangler call the script stops, with nothing deployed or changed, when:
+
+- `git status --porcelain` shows a change or an untracked file;
+- `HEAD` is not exactly the tip of `origin/main` after a fetch, ahead or behind (a hotfix merges first; there is no override);
+- `gh` is signed out, or its login cannot write commit statuses on this repo;
+- `CLOUDFLARE_ENV` is set in the shell, since wrangler would deploy that environment.
+
+It checks the tree and `HEAD` once more right before `wrangler deploy`. `--dry-run`, `--check-only` and `--owner-admin` deploy no code, so they skip all of this and record nothing.
+
 To see every step and command first, with nothing run, asked, written or fetched:
 
 ```
@@ -93,7 +102,7 @@ A bad answer is asked again, up to 3 times. All answers are asked before anythin
    - An `ALTER TABLE` that fails stops the run before the Worker deploys, naming the table and column and printing wrangler's own reason after `wrangler said:`. A column added before it stays.
    - Then the check: every table it added a column to is read again, and a table that still differs from `schema.sql` stops the run there, also before the Worker deploys. When every table matches, the checklist shows `Columns match schema.sql` as PASS.
    - Second pass: the whole of `schema.sql` with `--file`, for its indexes and triggers, once every column they name is there.
-4. Deploys the Worker and puts each secret it has a new value for with `wrangler secret put`, the value on stdin: `HZ_ACCOUNT_KEY`, `HZ_SEED_KEY`, `HZ_TICKET_KEY`, `RESEND_KEY`, `HZ_MAIL_FROM`, `HZ_ALERT_TO`, `HZ_LINK_BASE`, `HZ_REOPEN_BASE`, `HZ_RESET_BASE`, `HZ_TURNSTILE_SECRET`. A key already set is kept (below), and so is every value the keep question kept. The secret list (names only) is read before Step 2; a list the script cannot read stops the run there, before anything is created or deployed, with the Worker and its secrets untouched ("could not read the secret list; the Worker and its secrets were not changed"); only wrangler's answer that the Worker is not found, on a first deploy, reads as no secrets yet.
+4. Deploys the Worker, records the deploy on GitHub as the commit status `deploy/horae-zone` on the commit checked at the start, and puts each secret it has a new value for with `wrangler secret put`, the value on stdin: `HZ_ACCOUNT_KEY`, `HZ_SEED_KEY`, `HZ_TICKET_KEY`, `RESEND_KEY`, `HZ_MAIL_FROM`, `HZ_ALERT_TO`, `HZ_LINK_BASE`, `HZ_REOPEN_BASE`, `HZ_RESET_BASE`, `HZ_TURNSTILE_SECRET`. A key already set is kept (below), and so is every value the keep question kept. The secret list (names only) is read before Step 2; a list the script cannot read stops the run there, before anything is created or deployed, with the Worker and its secrets untouched ("could not read the secret list; the Worker and its secrets were not changed"); only wrangler's answer that the Worker is not found, on a first deploy, reads as no secrets yet.
 5. Sets your account as the first administrator (A5c), once. When an administrator is already set it changes nothing and asks nothing. When no account exists yet (the first deploy, before you sign up in the app) it shows SKIPPED and names `node bin/deploy.mjs --owner-admin` to run after sign-up. Otherwise it asks which account is yours (item 11 above) and runs one write that adds the role only while no account holds it.
 6. Checks everything and prints the checklist. The Turnstile site key is a Worker var, so the secret list cannot show it: the checklist reads it from `wrangler.deploy.toml` instead.
 
@@ -117,6 +126,7 @@ CHECKLIST
   PASS    Database present                   created
   PASS    Columns match schema.sql           27 tables, every column as schema.sql declares it
   PASS    Worker deployed                    horae-zone, route horae-zone.nooutco.me (Custom domain)
+  PASS    Deploy recorded on GitHub          deploy/horae-zone on <commit>
   SKIPPED Owner as administrator             no account yet: sign up, then node bin/deploy.mjs --owner-admin
   PASS    Schema applied                     27 tables present
   PASS    Secret HZ_ACCOUNT_KEY              set (name only)
@@ -129,7 +139,7 @@ CHECKLIST
 RESULT: PASS
 ```
 
-Any FAIL line names what is wrong. A fresh Custom domain can take a minute to answer, and the route check tries 6 times, 10 seconds apart, before it fails.
+Any FAIL line names what is wrong. A FAIL on "Deploy recorded on GitHub" means the Worker is live but the commit carries no status: run the `gh api` command that line prints. A fresh Custom domain can take a minute to answer, and the route check tries 6 times, 10 seconds apart, before it fails.
 
 The script never prints a secret value, never puts one on a command line or in a file, and fails a check whose output carries one (`test/deploy.test.mjs`, "NEGATIVE CONTROL: a planted token in a check's output is caught"). The mask also covers each value's JSON-escaped and URL-encoded forms, so an address like `"Horae Zone" <mail@...>` echoed back as `\"Horae Zone\"` or `%22Horae%20Zone%22` is masked too.
 
