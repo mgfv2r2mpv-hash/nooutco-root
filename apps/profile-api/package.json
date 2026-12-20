@@ -8,7 +8,7 @@
     "test": "node --test --test-concurrency=1 \"test/*.test.js\" \"../../packages/worker-deploy/test/record.test.mjs\"",
     "dev": "wrangler dev --local",
     "db:local": "wrangler d1 execute bt-profiles --local --file schema.sql",
-    "db:remote": "wrangler d1 execute bt-profiles --remote --file schema.sql",
+    "db:remote": "wrangler d1 execute bt-profiles --remote --file schema.sql --env=",
     "deploy": "node bin/deploy.mjs"
   }
 }

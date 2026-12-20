@@ -691,7 +691,7 @@ test('--check-only picks the account without asking, and stops plainly when it c
   assert.deepEqual(many.asked, []);
   assert.equal(r1.ok, false);
   assert.match(many.output(), /more than one Cloudflare account: set CLOUDFLARE_ACCOUNT_ID/);
-  assert.deepEqual(many.wrangler.calls.map((c) => c.args.join(' ')), ['--version', 'whoami --json']);
+  assert.deepEqual(many.wrangler.calls.map((c) => c.args.join(' ')), ['--version', 'whoami --json --env=']);
 
   const named = checkOnly({ wrangler: two() });
   named.deps.accountId = other.id;

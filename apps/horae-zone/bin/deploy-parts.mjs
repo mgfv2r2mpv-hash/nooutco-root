@@ -12,6 +12,10 @@ import { fragmentLink } from "../../../packages/account-engine/src/mailer.mjs";
 export const DATABASE = "horae-zone";
 export const HOSTNAME = "horae-zone.nooutco.me";
 export const DEPLOY_CONFIG = "wrangler.deploy.toml";
+// On every wrangler command but --version: the empty value is the top-level
+// environment. Without it wrangler follows a CLOUDFLARE_ENV in a .env file,
+// which only wrangler reads, and deploys or puts a secret on another Worker.
+export const TOP_LEVEL = "--env=";
 export const CRON = "0 * * * *";
 export const ACCOUNT_KEY_BYTES = 32; // src/account-keys.js MIN_SECRET_BYTES
 export const SEED_KEY_BYTES = 32; // src/otp.js MIN_SECRET_BYTES
