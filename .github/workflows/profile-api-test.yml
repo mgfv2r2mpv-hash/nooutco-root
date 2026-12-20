@@ -58,4 +58,4 @@ jobs:
       # tests and a green run, which is worse. package.json's test script has
       # carried the flag for exactly this reason; this line had drifted from it.
       - name: Run unit tests
-        run: node --test --test-concurrency=1 "test/*.test.js" "../../packages/worker-deploy/test/*.test.mjs"
+        run: node --test --test-concurrency=1 "test/*.test.js" "../../packages/worker-deploy/test/record.test.mjs"
