@@ -370,11 +370,17 @@ history. What replaced it:
 - **Multi-word names stay whole.** `detectNames` returns single words, so a
   clear never reaches a word that runs into another detected word across a
   space or a hyphen (`nameSpans` in `notes-clears.js`).
-- **D4 is open.** Whether an admin may accept a word on FIRST_NAMES is the
-  user's call. `LIVE_TERM_MAY_BE_FIRST_NAME` in `notes-gate.js` is its one
-  switch; true keeps D1's admin power as it stands. Flipping it to false
-  should also add the same check to `commitTerm` in the worker, so the
-  server refuses what the admin page refuses.
+- **D4 is ruled: no (15 Dec 2026, built as DEV-188).** The live list never
+  exempts a word on FIRST_NAMES, whole or in any part of a joined word
+  ("mary-beth" holds "mary"). `LIVE_TERM_MAY_BE_FIRST_NAME` in `notes-gate.js`
+  is false, and `holdsFirstName` is the rule, once there for the page and once
+  in `worker/nonpii-suggest.js` for the server. The server counts the first
+  names it has learned as well as the built-in ones: it refuses an Accept or an
+  Add with a 409, and `GET /api/nonpii` returns a stored one in `unused`, never
+  in `terms`, so no page takes it. Nothing stored is deleted; the admin page
+  marks the row and an admin can delete it. The server's copy of the list is
+  `worker/first-names.js`, written by `node scripts/build-first-names.mjs`;
+  `--check` and a test fail when it is stale.
 
 Tests: `page-clears.spec.js`, `page-clears-popover.spec.js`,
 `nonpii-suggest.spec.js`, `admin-nonpii-suggestions.spec.js`.

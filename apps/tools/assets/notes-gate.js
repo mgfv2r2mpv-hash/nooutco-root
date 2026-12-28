@@ -1076,9 +1076,10 @@
   // Common US first names (lowercase). Any word in the note matching one of these
   // is flagged as a name candidate regardless of capitalisation, giving the clinician
   // a chance to certify it as non-PII or assign a role token. Sourced from SSA
-  // most-popular baby names; intentionally excludes words that are also common English
-  // nouns/verbs (e.g. "grace", "may" are intentionally included as they are more
-  // often names in ABA clinical context than regular words).
+  // most-popular baby names. Some are also ordinary words ("grace", "mark", "chase"),
+  // kept because in a note they are more often names. "may" is not listed.
+  // worker/first-names.js is the server's copy: after a change here, run
+  // node scripts/build-first-names.mjs.
   var FIRST_NAMES = {};
   ("james john robert michael william david richard joseph thomas charles " +
    "christopher daniel matthew anthony mark donald steven paul andrew joshua " +
@@ -1137,6 +1138,8 @@
    "dominga elba elvira flor hortensia lupe marina marisol nereida nilda " +
    "rafaela soledad xiomara yareli")
     .split(/\s+/).forEach(function (w) { if (w) FIRST_NAMES[w] = true; });
+  // The list as built in, before /api/scrub-config adds learned names to it.
+  var BUILT_IN_FIRST_NAMES = Object.keys(FIRST_NAMES);
 
   /* ─────────────── Certified-non-PII store ─────────────── */
 
@@ -1154,13 +1157,12 @@
   try { localStorage.removeItem("noaba.nonpii.v1"); } catch (e) {}
   try { localStorage.removeItem("noaba.nonpii.v2"); } catch (e) {}
 
-  /* D4 IS STILL OPEN, AND THIS IS ITS ONE SWITCH. May an admin accept a word on
-     FIRST_NAMES as not a name? Until the user rules, the answer stays what D1
-     gave: yes, an admin may persist any word. Setting this to false applies
-     D4 "no" everywhere at once: the Algorithm Lab disables Accept and Add term
-     refuses a FIRST_NAMES word (admin/index.html reads this), and detectNames
-     ignores a live term that is on FIRST_NAMES. */
-  var LIVE_TERM_MAY_BE_FIRST_NAME = true;
+  /* THE LIVE LIST NEVER EXEMPTS A FIRST NAME. May a word on the live list keep
+     a word on FIRST_NAMES from being masked? The user ruled "no" on 15 Dec 2026
+     (DEV-188). So the Algorithm Lab disables Accept and Add term refuses such a
+     word (admin/index.html reads this), detectNames ignores a live term that
+     holds a first name, and the worker refuses one and never sends one. */
+  var LIVE_TERM_MAY_BE_FIRST_NAME = false;
 
   function loadNonPii() {
     try { return JSON.parse(localStorage.getItem(NONPII_KEY)) || []; } catch (e) { return []; }
@@ -1189,6 +1191,14 @@
     if (typeof raw !== "string") return "";
     var first = raw.trim().split(/\s+/)[0] || "";
     return first.toLowerCase().replace(/[^a-z'-]/g, "").slice(0, 40);
+  }
+
+  /* Is this term a first name, whole or in any part of a joined word? "mary-beth"
+     is, because "mary" is on the list, so exempting it would unmask half a name.
+     The worker's holdsFirstName (worker/nonpii-suggest.js) is the same rule. */
+  function holdsFirstName(term) {
+    var t = normalizeTerm(term);
+    return [t].concat(t.split(/['’-]/)).some(function (w) { return FIRST_NAMES[w] === true; });
   }
 
   /* Per document, in page memory: the words already suggested (x) and already
@@ -1659,12 +1669,12 @@
        STOPWORDS are not overridden: they are role words, days and months, and
        "client Mom" is two role words, not a name. */
     var cued = cuedWords(text);
-    /* D4's switch, read at detect time, so a first name that reached the live
-       list or FIRST_NAMES later is covered too. True today: see
-       LIVE_TERM_MAY_BE_FIRST_NAME. */
+    /* A live term that holds a first name exempts nothing (the user's ruling,
+       15 Dec 2026: see LIVE_TERM_MAY_BE_FIRST_NAME). Read at detect time, so a
+       first name learned after the list synced is covered too. */
     function isExcluded(wl) {
       if (!excluded[wl] || cued[wl]) return false;
-      return LIVE_TERM_MAY_BE_FIRST_NAME || !FIRST_NAMES[wl];
+      return LIVE_TERM_MAY_BE_FIRST_NAME || !holdsFirstName(wl);
     }
     function isStop(wl) { return !!STOPWORDS[wl] && !(LEARNED_STOPWORDS[wl] && cued[wl]); }
 
@@ -2497,7 +2507,7 @@
       (d.stopwords || []).forEach(function (w) {
         if (typeof w !== "string" || !w) return;
         var wl = w.toLowerCase();
-        if (FIRST_NAMES[wl] || STOPWORDS[wl]) return;
+        if (holdsFirstName(wl) || STOPWORDS[wl]) return;
         STOPWORDS[wl] = true;
         LEARNED_STOPWORDS[wl] = true;
       });
@@ -2529,7 +2539,8 @@
     /* The live non-PII list (a mirror of nonpii:v2), and the two posts a page
        clear makes: suggest(term) the first time a word is cleared in a note,
        reportMasked(words) for words that went out masked. Neither writes the
-       device. mayExemptFirstName is D4's one switch (see its definition). */
+       device. mayExemptFirstName is false by the user's ruling (see
+       LIVE_TERM_MAY_BE_FIRST_NAME). */
     nonPii: {
       load: loadNonPii,
       suggest: suggest,
@@ -2599,6 +2610,12 @@
       isFirstName: function (w) {
         return !!FIRST_NAMES[String(w || "").toLowerCase().replace(/[^a-z'\-]/g, "")];
       },
+      // The rule for what the live list may never exempt: a first name, whole
+      // or in any part of a joined word. The admin page reads it.
+      holdsFirstName: holdsFirstName,
+      // The built-in names only, none learned. scripts/build-first-names.mjs
+      // writes the server's copy from this.
+      builtInFirstNames: function () { return BUILT_IN_FIRST_NAMES.slice(); },
       // The program-word list, read by the spec that holds it outside FIRST_NAMES.
       programWords: function () { return Object.keys(PROGRAM_WORDS); },
       lowerOkWords: function () { return Object.keys(LOWER_OK); },

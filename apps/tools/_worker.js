@@ -6,7 +6,7 @@ import { recordError, listErrors, errorFingerprint, errorRecordFields } from "./
 import { checkedWhy, checkedReasons } from "./worker/change-claims.js";
 import {
   NONPII_LIVE_KEY, NONPII_SUGGEST_KEY, NONPII_BODY_MAX,
-  addSuggestion, countMasked, maskedHashes, normalizeTerm,
+  addSuggestion, countMasked, maskedHashes, normalizeTerm, holdsFirstName,
 } from "./worker/nonpii-suggest.js";
 
 // Notes tools that can be scoped to a managed password.
@@ -2170,9 +2170,11 @@ async function getPasswordRecord(kv, id) {
 
 // The live non-PII list and the suggestions that feed it (DEV-110 Rev 2).
 // GET: any signed-in page reads the live list, nonpii:v2, which only an admin
-// writes. POST: from ANY login, admin included, a word cleared on a note page
-// becomes a suggestion in nonpii-suggest:v1 and is not live until an admin
-// accepts it (the user's D1 ruling, 7 Dec). DELETE: admin only, on the live list.
+// writes. A stored word that holds a first name comes back in `unused`, never in
+// `terms`, so no page takes one (the user's ruling, 15 Dec 2026). POST: from ANY
+// login, admin included, a word cleared on a note page becomes a suggestion in
+// nonpii-suggest:v1 and is not live until an admin accepts it (the user's D1
+// ruling, 7 Dec). DELETE: admin only, on the live list.
 async function readCapped(request) {
   const len = Number(request.headers.get("Content-Length") || 0);
   if (len > NONPII_BODY_MAX) return { tooBig: true };
@@ -2194,6 +2196,13 @@ async function readList(kv, key) {
   return Array.isArray(list) ? list : [];
 }
 
+// The first names an admin has added, which /api/scrub-config sends to pages.
+async function learnedFirstNames(kv) {
+  const raw = await kv.get("scrub-overrides:v1");
+  const ov = raw ? JSON.parse(raw) : null;
+  return ov && Array.isArray(ov.firstNames) ? ov.firstNames : [];
+}
+
 async function handleNonPii(request, env) {
   const payload = await signedIn(request, env);
   if (!payload) return jsonRes(401, { error: "Login required." });
@@ -2202,7 +2211,13 @@ async function handleNonPii(request, env) {
 
   try {
     if (request.method === "GET") {
-      return jsonRes(200, { terms: await readList(kv, NONPII_LIVE_KEY) });
+      const learned = await learnedFirstNames(kv);
+      const terms = [];
+      const unused = [];
+      for (const e of await readList(kv, NONPII_LIVE_KEY)) {
+        (holdsFirstName(normalizeTerm(e && e.term), learned) ? unused : terms).push(e);
+      }
+      return jsonRes(200, { terms, unused });
     }
 
     if (request.method === "POST") {
@@ -3853,9 +3868,17 @@ async function enqueueTerms(kv, key, terms, source) {
   await kv.put(key, JSON.stringify(list));
 }
 
+// A word that holds a first name never goes on the non-PII live list (the user's
+// ruling, 15 Dec 2026). Returns the refusal, or null when the word may go on.
+async function refusesFirstName(kv, list, term) {
+  if (list !== "nonpii" || !holdsFirstName(term, await learnedFirstNames(kv))) return null;
+  return jsonRes(409, { error: "On the first-names list." });
+}
+
 // Commit a term to the appropriate LIVE list. "pii" -> force-detect (firstNames in
 // scrub-overrides, synced to clients via /api/scrub-config). "nonpii" -> the detection
-// exclusion whitelist (nonpii:v2, which only an admin writes).
+// exclusion whitelist (nonpii:v2, which only an admin writes). Both callers ask
+// refusesFirstName first.
 async function commitTerm(kv, list, term) {
   if (list === "pii") {
     const ovRaw = await kv.get("scrub-overrides:v1");
@@ -4754,6 +4777,9 @@ async function handleTermQueue(request, env) {
     if (!term || (list !== "pii" && list !== "nonpii") || (decision !== "approve" && decision !== "reject")) {
       return jsonRes(400, { error: "Decision missing." });
     }
+    // Before anything is written, so a refused word stays in the queue.
+    const refused = decision === "approve" ? await refusesFirstName(kv, list, term) : null;
+    if (refused) return refused;
     const queueKey = list === "pii" ? PII_Q : NONPII_Q;
     const queue = JSON.parse((await kv.get(queueKey)) || "[]");
     await kv.put(queueKey, JSON.stringify(queue.filter((e) => e.term !== term)));
@@ -4783,8 +4809,11 @@ async function handleTerms(request, env) {
     if (!term || (list !== "pii" && list !== "nonpii")) {
       return jsonRes(400, { error: "Term and list are required." });
     }
-    if (request.method === "POST") await commitTerm(kv, list, term);
-    else await removeTerm(kv, list, term);
+    if (request.method === "POST") {
+      const refused = await refusesFirstName(kv, list, term);
+      if (refused) return refused;
+      await commitTerm(kv, list, term);
+    } else await removeTerm(kv, list, term);
     return jsonRes(200, { ok: true });
   }
 
