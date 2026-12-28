@@ -3871,8 +3871,11 @@ async function enqueueTerms(kv, key, terms, source) {
 // A word that holds a first name never goes on the non-PII live list (the user's
 // ruling, 15 Dec 2026). Returns the refusal, or null when the word may go on.
 async function refusesFirstName(kv, list, term) {
-  if (list !== "nonpii" || !holdsFirstName(term, await learnedFirstNames(kv))) return null;
-  return jsonRes(409, { error: "On the first-names list." });
+  if (list !== "nonpii") return null;
+  let learned;
+  // With the learned names unread, the word cannot be called safe to accept.
+  try { learned = await learnedFirstNames(kv); } catch { return jsonRes(503, { error: "Storage unavailable." }); }
+  return holdsFirstName(term, learned) ? jsonRes(409, { error: "On the first-names list." }) : null;
 }
 
 // Commit a term to the appropriate LIVE list. "pii" -> force-detect (firstNames in
