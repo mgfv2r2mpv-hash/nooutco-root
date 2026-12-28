@@ -38,7 +38,7 @@ function tokenFor(kid = 'kid-exempt-1') {
 /* Every call the page makes on its own is stubbed: the non-PII sync answers
    with `serverTerms`, scrub-config with `stopwords`, and the audit drain 500s
    so nothing leaves. */
-async function openScrubPage(page, { serverTerms = [], stopwords = [] } = {}) {
+async function openScrubPage(page, { serverTerms = [], stopwords = [], firstNames = [] } = {}) {
   await page.route('**/api/nonpii**', (route) => {
     if (route.request().method() !== 'GET') {
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
@@ -46,7 +46,7 @@ async function openScrubPage(page, { serverTerms = [], stopwords = [] } = {}) {
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ terms: serverTerms }) });
   });
   await page.route('**/api/scrub-config**', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ stopwords, firstNames: [] }) }));
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ stopwords, firstNames }) }));
   await page.route('**/api/audit**', (route) =>
     route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"stubbed"}' }));
   await page.addInitScript((t) => { localStorage.setItem('notes_auth_token', t); }, tokenFor());
@@ -121,6 +121,19 @@ test.describe('a merged stopword on FIRST_NAMES', () => {
     // No cue anywhere: only the merge decides these.
     expect(await detect(page, 'We saw Penny at the park.')).toContain('penny');
     expect(await detect(page, 'we saw penny at the park')).toContain('penny');
+  });
+
+  test('a joined scrub-config stopword that holds one is not merged either, and the built-in list holds no learned name', async ({ page }) => {
+    await openScrubPage(page, { stopwords: ['mary-beth', 'tavion'], firstNames: ['kaelen'] });
+    await waitForStopwordMerge(page);
+    const sent = await page.evaluate(async () => {
+      const t = 'We met Mary-Beth today.';
+      const r = await window.NotesScrub.review({ freeText: t, newNote: true, tool: 'bt' });
+      return window.NotesScrub.applyMap(t, r.map);
+    });
+    expect(sent).not.toMatch(/mary|beth/i);
+    expect(await page.evaluate(() => window.NotesGate._scrub.builtInFirstNames().includes('kaelen'))).toBe(false);
+    expect(await page.evaluate(() => window.NotesGate._scrub.holdsFirstName('kaelen'))).toBe(true);
   });
 });
 

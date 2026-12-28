@@ -233,6 +233,25 @@ test.describe('a word on the first-names list', () => {
     expect(json).toEqual({ error: 'Storage unavailable.' });
   });
 
+  test('a learned list that cannot be read refuses an accept and an add, and nothing is written', async () => {
+    const kv = fakeKv({ 'scrub-overrides:v1': 'not json', 'nonpii-suggest:v1': JSON.stringify([suggestion('interval')]) });
+    const before = [...kv.store];
+    const unread = { status: 503, json: { error: 'Storage unavailable.' } };
+    expect(await decide(kv, 'interval', 'approve')).toEqual(unread);
+    expect(await add(kv, 'interval')).toEqual(unread);
+    expect([...kv.store]).toEqual(before);
+  });
+
+  test('a learned name counts in any case, and a stored word is read the way a new one is', async () => {
+    const kv = fakeKv({
+      'scrub-overrides:v1': JSON.stringify({ firstNames: ['Kaelen'] }),
+      'nonpii:v2': JSON.stringify([{ term: 'kaelen' }, { term: 'Max Smith' }, { term: 'interval' }]),
+    });
+    const { json } = await call(kv, '/api/nonpii');
+    expect(json.terms.map((e) => e.term)).toEqual(['interval']);
+    expect(json.unused.map((e) => e.term)).toEqual(['kaelen', 'Max Smith']);
+  });
+
   test('a word off the list is still accepted both ways, and a listed one can still be rejected, deleted and added as a name', async () => {
     const kv = fakeKv({
       'scrub-overrides:v1': LEARNED,
