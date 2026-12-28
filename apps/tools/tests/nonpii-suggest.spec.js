@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { spawnSync } from 'node:child_process';
 import { createHmac, createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -172,6 +173,109 @@ test.describe('the routes', () => {
     const kv = fakeKv({ 'nonpii:v1': JSON.stringify([{ term: 'old' }]), 'nonpii:v2': JSON.stringify([{ term: 'interval' }]) });
     const res = await call(kv, '/api/nonpii');
     expect(res.json.terms.map((e) => e.term)).toEqual(['interval']);
+  });
+});
+
+/* THE LIVE LIST NEVER EXEMPTS A WORD ON THE FIRST-NAMES LIST (DEV-188, the
+   user's ruling of 15 Dec). The page's built-in list and the first names the
+   server has learned both count, whole or in any part of a joined word. */
+test.describe('a word on the first-names list', () => {
+  const LEARNED = JSON.stringify({ stopwords: ['session'], firstNames: ['kaelen'] });
+  const REFUSED = { status: 409, json: { error: 'On the first-names list.' } };
+  const suggestion = (term) => ({ term, h: sha(term), cleared: 1, masked: 0, firstSeen: '2026-12-07', lastSeen: '2026-12-07' });
+  const decide = (kv, term, decision, list = 'nonpii') =>
+    call(kv, '/api/admin/term-queue', { method: 'POST', role: 'admin', body: { list, term, decision } });
+  const add = (kv, term, list = 'nonpii') =>
+    call(kv, '/api/admin/terms', { method: 'POST', role: 'admin', body: { list, term } });
+
+  test('approving one answers 409, the live list is unchanged and the word stays in the queue', async () => {
+    const live = JSON.stringify([{ term: 'interval' }]);
+    const queue = JSON.stringify([suggestion('max'), suggestion('probe')]);
+    const kv = fakeKv({ 'nonpii:v2': live, 'nonpii-suggest:v1': queue });
+    expect(await decide(kv, 'max', 'approve')).toEqual(REFUSED);
+    expect(kv.store.get('nonpii:v2')).toBe(live);
+    expect(kv.store.get('nonpii-suggest:v1')).toBe(queue);
+  });
+
+  test('adding one answers 409 and writes nothing, read by its first word', async () => {
+    for (const term of ['max', 'Max Smith']) {
+      const kv = fakeKv();
+      expect(await add(kv, term), term).toEqual(REFUSED);
+      expect(kv.store.size, term).toBe(0);
+    }
+  });
+
+  test('a learned first name, and a joined word that holds a first name, are refused the same way', async () => {
+    for (const term of ['kaelen', 'mary-beth', 'beth-kaelen', "max's"]) {
+      const queue = JSON.stringify([suggestion(term)]);
+      const kv = fakeKv({ 'scrub-overrides:v1': LEARNED, 'nonpii-suggest:v1': queue });
+      const before = [...kv.store];
+      expect(await decide(kv, term, 'approve'), term).toEqual(REFUSED);
+      expect(await add(kv, term), term).toEqual(REFUSED);
+      expect([...kv.store], term).toEqual(before);
+    }
+  });
+
+  test('the list request leaves one out of terms and returns it in unused, and the stored list is unchanged', async () => {
+    const live = JSON.stringify(['max', 'interval', 'kaelen', 'mary-beth'].map((term) => ({ term, certifiedAt: '2026-12-01T00:00:00Z' })));
+    const kv = fakeKv({ 'nonpii:v2': live, 'scrub-overrides:v1': LEARNED });
+    const { status, json } = await call(kv, '/api/nonpii');
+    expect(status).toBe(200);
+    expect(json.terms).toEqual([{ term: 'interval', certifiedAt: '2026-12-01T00:00:00Z' }]);
+    expect((json.unused || []).map((e) => e.term)).toEqual(['max', 'kaelen', 'mary-beth']);
+    expect(kv.store.get('nonpii:v2')).toBe(live);
+  });
+
+  test('a learned list that cannot be read sends no terms, so no page takes a first name from it', async () => {
+    const kv = fakeKv({ 'nonpii:v2': JSON.stringify([{ term: 'kaelen' }]), 'scrub-overrides:v1': 'not json' });
+    const { status, json } = await call(kv, '/api/nonpii');
+    expect(status).toBe(503);
+    expect(json).toEqual({ error: 'Storage unavailable.' });
+  });
+
+  test('a word off the list is still accepted both ways, and a listed one can still be rejected, deleted and added as a name', async () => {
+    const kv = fakeKv({
+      'scrub-overrides:v1': LEARNED,
+      'nonpii:v2': JSON.stringify([{ term: 'max' }]),
+      'nonpii-suggest:v1': JSON.stringify([suggestion('max'), suggestion('interval')]),
+    });
+    expect((await decide(kv, 'interval', 'approve')).status).toBe(200);
+    expect((await add(kv, 'Probe')).status).toBe(200);
+    expect(read(kv, 'nonpii:v2').map((e) => e.term)).toEqual(['max', 'interval', 'probe']);
+    expect((await decide(kv, 'max', 'reject')).status).toBe(200);
+    expect(read(kv, 'nonpii-suggest:v1')).toEqual([]);
+    expect((await call(kv, '/api/nonpii', { method: 'DELETE', role: 'admin', body: { term: 'max' } })).status).toBe(200);
+    expect(read(kv, 'nonpii:v2').map((e) => e.term)).toEqual(['interval', 'probe']);
+    expect((await add(kv, 'max', 'pii')).status).toBe(200);
+    expect(JSON.parse(kv.store.get('scrub-overrides:v1')).firstNames).toEqual(['kaelen', 'max']);
+  });
+
+  test("the server's generated list equals the page's built-in list, name for name", async () => {
+    const root = join(__dirname, '..');
+    const { loadGateFromFile } = await import('../scripts/lib/gate-context.mjs');
+    const { FIRST_NAMES } = await import('../worker/first-names.js');
+    const page = Array.from(loadGateFromFile(join(root, 'assets/notes-gate.js'), 'working tree').raw.builtInFirstNames());
+    expect(page.length).toBeGreaterThan(400);
+    expect([...FIRST_NAMES].sort()).toEqual(page.sort());
+    const run = spawnSync(process.execPath, ['scripts/build-first-names.mjs', '--check'], { cwd: root, encoding: 'utf8' });
+    expect(run.status, run.stdout + run.stderr).toBe(0);
+  });
+
+  test('the page and the server read the same words as first names', async () => {
+    const { loadGateFromFile } = await import('../scripts/lib/gate-context.mjs');
+    const { holdsFirstName, normalizeTerm } = await import('../worker/nonpii-suggest.js');
+    const gate = loadGateFromFile(join(__dirname, '..', 'assets/notes-gate.js'), 'working tree').raw;
+    const listed = ['max', 'Max', ' Max Smith', 'mary-beth', 'Beth-Mary', "max's", "o'max", 'chase'];
+    // "constructor" is a word every plain object answers to, on no list.
+    const not = ['interval', 'mary\u2019beth', 'maximum', 'constructor', '', '-', "'"];
+    for (const w of listed) {
+      expect(gate.holdsFirstName(w), w).toBe(true);
+      expect(holdsFirstName(normalizeTerm(w), []), w).toBe(true);
+    }
+    for (const w of not) {
+      expect(gate.holdsFirstName(w), w).toBe(false);
+      expect(holdsFirstName(normalizeTerm(w), []), w).toBe(false);
+    }
   });
 });
 

@@ -5,10 +5,10 @@ import { createHmac } from 'node:crypto';
  *
  * The user's D1 ruling of 7 Dec: a technician's clear becomes a suggestion in
  * the Algorithm Lab, one record per word, with times cleared and times left
- * masked, for an admin to accept or reject. D4 (may an admin accept a word on
- * FIRST_NAMES?) is still his: one switch, NotesGate.nonPii.mayExemptFirstName,
- * decides it for this page and for detection, and the last test follows that
- * switch whichever way it is set. Every word here is invented or ordinary.
+ * masked, for an admin to accept or reject. His 15 Dec ruling (DEV-188): the
+ * live list never exempts a word on FIRST_NAMES, so this page refuses one, the
+ * server refuses one, and a stored one is shown as not used. Every word here is
+ * invented or ordinary.
  */
 
 const SECRET = 'playwright-local-test-secret';
@@ -23,7 +23,7 @@ const ROWS = [
   { term: 'max', h: 'b'.repeat(64), cleared: 5, masked: 9, firstSeen: '2026-12-02', lastSeen: '2026-12-06' },
 ];
 
-async function openAdmin(page) {
+async function openAdmin(page, { live = null, refuse = null } = {}) {
   const decided = [];
   const added = [];
   let rows = ROWS.slice();
@@ -32,6 +32,9 @@ async function openAdmin(page) {
     if (route.request().method() === 'POST') {
       const b = JSON.parse(route.request().postData() || '{}');
       decided.push(b);
+      if (refuse && b.decision === 'approve') {
+        return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: refuse }) });
+      }
       rows = rows.filter((r) => r.term !== b.term);
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
     }
@@ -41,6 +44,10 @@ async function openAdmin(page) {
     added.push(JSON.parse(route.request().postData() || '{}'));
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
   });
+  if (live) {
+    await page.route('**/api/nonpii**', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(live) }));
+  }
   await page.goto('/admin/');
   await expect(page.locator('[data-review-count="nonpii"]')).toHaveText('2');
   return { decided, added };
@@ -62,30 +69,69 @@ test('Algorithm Lab lists each suggestion once with cleared and left-masked coun
   await expect.poll(() => decided).toEqual([{ list: 'nonpii', term: 'interval', decision: 'reject' }]);
 });
 
-test('Accept and Add term follow the D4 switch for a FIRST_NAMES word', async ({ page }) => {
+test('a word on the first-names list cannot be accepted or added, and a synced one is still detected', async ({ page }) => {
   const { decided, added } = await openAdmin(page);
-  const mayExempt = await page.evaluate(() => window.NotesGate.nonPii.mayExemptFirstName);
+  expect(await page.evaluate(() => window.NotesGate.nonPii.mayExemptFirstName)).toBe(false);
   await page.locator('[data-review="nonpii"]').click();
-  const accept = page.locator('[data-suggestion="max"]').getByRole('button', { name: 'Accept' });
+  await expect(page.locator('[data-suggestion="max"]').getByRole('button', { name: 'Accept' })).toBeDisabled();
+  await expect(page.locator('[data-suggestion="max"]')).toContainText('on the first-names list');
+  await expect(page.locator('[data-suggestion="interval"]').getByRole('button', { name: 'Accept' })).toBeEnabled();
+
   const syncedFirstName = await page.evaluate(() => {
     localStorage.setItem('noaba.nonpii.v3', JSON.stringify([{ term: 'max' }]));
     return window.NotesGate._scrub.detectNames('Max waved.').map((n) => n.toLowerCase()).includes('max');
   });
-  if (mayExempt) {
-    // D4 open: the admin power D1 gave stands, so Accept works on any word.
-    await expect(accept).toBeEnabled();
-    expect(syncedFirstName).toBe(false);
-  } else {
-    // D4 "no": Accept disabled with the reason, Add term refuses, detection ignores it.
-    await expect(accept).toBeDisabled();
-    await expect(page.locator('[data-suggestion="max"]')).toContainText('on the first-names list');
-    expect(syncedFirstName).toBe(true);
-    await page.getByRole('button', { name: 'Non-PII', exact: true }).click();
+  expect(syncedFirstName).toBe(true);
+
+  // Whole, in any part, and by the first word, the way the server reads it.
+  await page.getByRole('button', { name: 'Non-PII', exact: true }).click();
+  for (const typed of ['max', 'Mary-Beth', 'Max Smith']) {
     await page.locator('[data-add-term="nonpii"]').click();
-    await page.locator('#termInput').fill('max');
+    await page.locator('#termInput').fill(typed);
     await page.locator('#termSave').click();
     await expect(page.locator('#termErr')).toHaveText('On the first-names list.');
-    expect(added).toEqual([]);
+    await page.locator('#termCancel').click();
   }
+  expect(added).toEqual([]);
   expect(decided).toEqual([]);
+});
+
+test('the Non-PII list marks a stored word that is not used, and it can still be deleted', async ({ page }) => {
+  await openAdmin(page, { live: {
+    terms: [{ term: 'interval', certifiedAt: '2026-12-01T00:00:00Z' }],
+    unused: [{ term: 'max', certifiedAt: '2026-12-02T00:00:00Z' }],
+  } });
+  await page.locator('[data-review="nonpii"]').click();
+  await page.getByRole('button', { name: 'Non-PII', exact: true }).click();
+  const rows = page.locator('#nonpiiRows tr');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: 'interval' })).not.toContainText('on the first-names list');
+  const unused = rows.filter({ hasText: 'max' });
+  await expect(unused.locator('.muted', { hasText: 'on the first-names list' })).toBeVisible();
+  const deleted = page.waitForRequest((r) => r.url().includes('/api/nonpii') && r.method() === 'DELETE');
+  await unused.getByRole('button', { name: 'Delete' }).click();
+  expect((await deleted).postDataJSON()).toEqual({ term: 'max' });
+});
+
+test('a list holding only unused words is not shown as empty', async ({ page }) => {
+  await openAdmin(page, { live: { terms: [], unused: [{ term: 'max', certifiedAt: '2026-12-02T00:00:00Z' }] } });
+  await page.locator('[data-review="nonpii"]').click();
+  await page.getByRole('button', { name: 'Non-PII', exact: true }).click();
+  await expect(page.locator('#nonpiiRows tr')).toHaveCount(1);
+  await expect(page.locator('#nonpiiEmpty')).toBeHidden();
+});
+
+test("a refused Accept shows the server's words in that row and leaves the row usable", async ({ page }) => {
+  const { decided } = await openAdmin(page, { refuse: 'On the first-names list.' });
+  await page.locator('[data-review="nonpii"]').click();
+  const row = page.locator('[data-suggestion="interval"]');
+  const accept = row.getByRole('button', { name: 'Accept' });
+  await accept.click();
+  await expect(row).toContainText('On the first-names list.');
+  await expect(page.locator('[data-suggestion="max"]')).not.toContainText('On the first-names list.');
+  await expect(page.locator('[data-suggestion]')).toHaveCount(2);
+  await expect(accept).toBeEnabled();
+  await row.getByRole('button', { name: 'Reject' }).click();
+  await expect(row).toHaveCount(0);
+  expect(decided.map((d) => d.decision)).toEqual(['approve', 'reject']);
 });

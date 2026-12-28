@@ -19,11 +19,11 @@ function tokenFor(kid = 'kid-clears-1', role = 'user') {
   return `${b64}.sig`;
 }
 
-async function openScrubPage(page, { posted = null } = {}) {
+async function openScrubPage(page, { posted = null, terms = [] } = {}) {
   await page.route('**/api/nonpii**', (route) => {
     if (posted && route.request().method() === 'POST') posted.push(route.request().url() + ' ' + (route.request().postData() || ''));
     const get = route.request().method() === 'GET';
-    return route.fulfill({ status: 200, contentType: 'application/json', body: get ? '{"terms":[]}' : '{"ok":true}' });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: get ? JSON.stringify({ terms }) : '{"ok":true}' });
   });
   await page.route('**/api/scrub-config**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '{"stopwords":[],"firstNames":[]}' }));
@@ -293,5 +293,31 @@ test.describe('a clear stays on the page', () => {
     const left = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.indexOf('noaba_screen_') === 0));
     expect(left).toEqual([]);
     expect(await page.evaluate(() => window.__screenReads)).toBe(0);
+  });
+});
+
+/* The user's 15 Dec ruling (DEV-188): the live list never exempts a word on
+   the first-names list. A clear in one note is still the technician's. */
+test.describe('a word on the first-names list', () => {
+  const openWithCopy = async (page, terms) => {
+    await openScrubPage(page, { terms: terms.map((term) => ({ term })) });
+    await page.waitForFunction((n) => window.NotesGate.nonPii.load().length === n, terms.length);
+  };
+
+  test("a joined name on the device's copy of the live list is masked whole", async ({ page }) => {
+    await openWithCopy(page, ['mary-beth', 'quillon']);
+    const { out } = await scrubIntake(page, { lesson: 'We met Mary-Beth today.' });
+    expect(out.lesson).toMatch(/^We met \[+[A-Z0-9]+\]+ today\.$/);
+    // A word off the first-names list is still let through by the live list.
+    const other = await scrubIntake(page, { lesson: 'We ran Quillon drills today.' });
+    expect(other.out.lesson).toBe('We ran Quillon drills today.');
+  });
+
+  test('clearing one in a note leaves it clear in that note', async ({ page }) => {
+    await openScrubPage(page);
+    const text = 'Played chase with a peer. Then chase again.';
+    await clearAt(page, { text, word: 'chase', scope: 'document' });
+    const { out } = await scrubIntake(page, { lesson: text });
+    expect(out.lesson).toBe(text);
   });
 });
