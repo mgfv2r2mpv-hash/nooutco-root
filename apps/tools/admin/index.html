@@ -1014,16 +1014,21 @@
         });
       }
 
+      var ON_FIRST_NAMES = '<span class="muted" style="font-size:12px;">on the first-names list</span>';
+
       function loadNonPii() {
         adminFetch("/api/nonpii").then(function (d) {
-          var terms = d.terms || [];
+          // An unused word is stored but goes to no page: it holds a first name.
+          var unused = d.unused || [];
+          var terms = (d.terms || []).concat(unused);
           var tbody = document.getElementById("nonpiiRows");
           tbody.innerHTML = "";
           document.getElementById("nonpiiEmpty").classList.toggle("hidden", terms.length > 0);
           terms.forEach(function (e) {
             var tr = document.createElement("tr");
             tr.innerHTML =
-              "<td><strong>" + escapeHtml(e.term) + "</strong></td>" +
+              "<td><strong>" + escapeHtml(e.term) + "</strong>" +
+                (unused.indexOf(e) !== -1 ? " " + ON_FIRST_NAMES : "") + "</td>" +
               '<td class="muted">' + fmtDateTime(e.certifiedAt) + "</td>" +
               '<td><div class="row-actions"><button class="btn-danger" data-act="del">Delete</button></div></td>';
             tr.querySelector('[data-act=del]').addEventListener("click", function () {
@@ -1070,12 +1075,13 @@
         }).catch(function () { setReviewCount("pii", null); setReviewCount("nonpii", null); });
       }
 
-      /* D4, still open: may an admin accept a word on FIRST_NAMES? One switch in
-         notes-gate.js answers it for this page and for detection alike. */
+      /* A word that holds a first name is never accepted as not a name (the
+         user's ruling, 15 Dec 2026). notes-gate.js holds the switch and the rule
+         for this page and for detection alike; the server refuses one too. */
       function blockedFirstName(term) {
         var g = window.NotesGate;
         if (!g || !g.nonPii || g.nonPii.mayExemptFirstName !== false) return false;
-        return !!(g._scrub && g._scrub.isFirstName && g._scrub.isFirstName(term));
+        return !!(g._scrub && g._scrub.holdsFirstName && g._scrub.holdsFirstName(term));
       }
 
       function renderNonPiiSuggestions(rows) {
@@ -1099,11 +1105,21 @@
               "</div>" +
             "</div>" +
             '<div class="row-actions" style="flex-shrink:0;align-items:center;">' +
-              (blocked ? '<span class="muted" style="font-size:12px;">on the first-names list</span>' : "") +
+              '<span class="err" data-refused role="alert" style="margin:0;"></span>' +
+              (blocked ? ON_FIRST_NAMES : "") +
               '<button class="btn-ghost" data-act="approve"' + (blocked ? " disabled" : "") + ">Accept</button>" +
               '<button class="btn-danger" data-act="reject">Reject</button>' +
             "</div>";
-          row.querySelector('[data-act=approve]').addEventListener("click", function () { if (!blocked) decideTerm("nonpii", e.term, "approve"); });
+          row.querySelector('[data-act=approve]').addEventListener("click", function () {
+            if (blocked) return;
+            var refused = row.querySelector("[data-refused]");
+            refused.style.display = "none";
+            // The server can refuse a word this page does not know is a first name.
+            decideTerm("nonpii", e.term, "approve", function (ex) {
+              refused.textContent = ex.message;
+              refused.style.display = "inline";
+            });
+          });
           row.querySelector('[data-act=reject]').addEventListener("click", function () { decideTerm("nonpii", e.term, "reject"); });
           rowsEl.appendChild(row);
         });
@@ -1134,13 +1150,13 @@
         });
       }
 
-      function decideTerm(kind, term, decision) {
+      function decideTerm(kind, term, decision, onRefused) {
         adminFetch("/api/admin/term-queue", "POST", { list: kind, term: term, decision: decision })
           .then(function () {
             loadTermQueues();
             if (decision === "approve") { if (kind === "pii") loadPii(); else loadNonPii(); }
           })
-          .catch(function () {});
+          .catch(onRefused || function () {});
       }
 
       /* ── Shared add-term modal ── */

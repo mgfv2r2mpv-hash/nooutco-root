@@ -2,6 +2,8 @@
  * The routes that read and write KV stay in _worker.js beside the other term
  * routes; everything here is a function of its arguments, so the tests import
  * it directly. */
+import { FIRST_NAMES } from "./first-names.js";
+
 /* ── Not-a-name suggestions (DEV-110 Rev 2) ──
    The user's D1 ruling of 7 Dec: on the website no one but an admin persists a
    non-PHI word. A clear on a note page posts the word here as a SUGGESTION,
@@ -67,4 +69,16 @@ export function normalizeTerm(raw) {
   if (typeof raw !== "string") return "";
   const first = raw.trim().split(/\s+/)[0] || "";
   return first.toLowerCase().replace(/[^a-z'-]/g, "").slice(0, 40);
+}
+
+const BUILT_IN = new Set(FIRST_NAMES);
+
+/* Pure. Is this term a first name, whole or in any part of a joined word? Such
+   a word never goes on the live list (the user's ruling, 15 Dec 2026). Same
+   rule as the page's holdsFirstName in assets/notes-gate.js. `term` is the
+   output of normalizeTerm, never the raw words; `learned` is the first names
+   stored in scrub-overrides:v1. */
+export function holdsFirstName(term, learned) {
+  const added = new Set((Array.isArray(learned) ? learned : []).map((w) => String(w).toLowerCase()));
+  return [term, ...term.split(/['’-]/)].some((w) => w !== "" && (BUILT_IN.has(w) || added.has(w)));
 }
